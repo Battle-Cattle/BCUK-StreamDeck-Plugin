@@ -72,6 +72,10 @@ Qlty reports function complexity, too many returns, deep nesting, long parameter
 - **Test files (`*.test.ts`) are exempt.** Test-local helpers and `describe`/`it`/`vi.mock` callbacks don't need JSDoc. A descriptive `it('...')` name documents the behaviour instead. Source files still follow the rule above.
 - **Concise inline callbacks** (`.map()` mappers, event listeners wired inline, a `setTimeout` callback, a `catch` handler) don't need a separate JSDoc block. Add a short inline comment only when the behaviour isn't obvious from the code.
 
+## Issue labels
+
+Besides the type (`bug`, `feature`, `enhancement`, `chore`, `documentation`) and `severity:*` labels, every issue gets one `area:*` label saying which part of the project it affects (two when it genuinely spans two). It is separate from type, severity and the Priority/Effort fields. Sub-issues take their parent's area unless their scope clearly differs. Areas here: `area:actions`, `area:property-inspector`, `area:release-ci`. If an issue fits none, create a new `area:` label (colour `5319e7`, one-line description) and keep the set small.
+
 ## PR Reviews (Qlty)
 
 Qlty's PR comments (code smells such as file/function complexity, too many returns, duplication, plus diff-coverage gaps) are this repo's standards, not optional suggestions. **Never dismiss or resolve a Qlty finding without fixing it**, and never reply that it "stays as is". This applies to inline review comments and to rows in the "new issues" or coverage summary alike. Where the fix goes depends on its scope:
