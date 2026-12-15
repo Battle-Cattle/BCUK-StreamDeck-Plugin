@@ -11,7 +11,10 @@ import { clearLastJoinedGuildIdIfUnchanged, getGuildStateGeneration, getLastJoin
  * @returns True when the remembered guild should be treated as stale.
  */
 function isStaleGuildRejection(status: number | null): boolean {
-	return status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
+	if (status === null || status === 408 || status === 429) {
+		return false;
+	}
+	return status >= 400 && status < 500;
 }
 
 @action({ UUID: "com.expiredminotaur.bcuk.leave" })
