@@ -51,7 +51,7 @@ describe("LeaveVoiceAction", () => {
 	it("forgets a guild the bot rejects and retries without it", async () => {
 		setLastJoinedGuildId("g1");
 		vi.mocked(apiRequest)
-			.mockResolvedValueOnce({ ok: false, status: 404, error: "not in voice" })
+			.mockResolvedValueOnce({ ok: false, status: 403, error: "Key not approved for this guild" })
 			.mockResolvedValueOnce({ ok: true, data: {} });
 		const action = fakeAction();
 
@@ -66,7 +66,7 @@ describe("LeaveVoiceAction", () => {
 
 	it("still forgets the guild when the retry fails too", async () => {
 		setLastJoinedGuildId("g1");
-		vi.mocked(apiRequest).mockResolvedValue({ ok: false, status: 400, error: "not in voice" });
+		vi.mocked(apiRequest).mockResolvedValue({ ok: false, status: 403, error: "Key not approved for this guild" });
 		const action = fakeAction();
 
 		await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }, action));
@@ -75,7 +75,7 @@ describe("LeaveVoiceAction", () => {
 		expect(getLastJoinedGuildId()).toBeNull();
 	});
 
-	it.each([401, 403, 408, 429, 500, 503])("keeps the guild and doesn't retry on a %i", async (status) => {
+	it.each([400, 401, 404, 405, 408, 429, 500, 503])("keeps the guild and doesn't retry on a %i", async (status) => {
 		setLastJoinedGuildId("g1");
 		vi.mocked(apiRequest).mockResolvedValue({ ok: false, status, error: "nope" });
 		const action = fakeAction();
@@ -92,7 +92,7 @@ describe("LeaveVoiceAction", () => {
 		vi.mocked(apiRequest)
 			.mockImplementationOnce(() => {
 				setLastJoinedGuildId("g2");
-				return Promise.resolve({ ok: false, status: 404, error: "not in voice" });
+				return Promise.resolve({ ok: false, status: 403, error: "Key not approved for this guild" });
 			})
 			.mockResolvedValueOnce({ ok: false, status: 500, error: "boom" });
 
