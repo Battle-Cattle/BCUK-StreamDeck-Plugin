@@ -4,14 +4,17 @@ import { getConnection } from "../globalSettings";
 import { pressRequest } from "../keyRequest";
 import { clearLastJoinedGuildIdIfUnchanged, getGuildStateGeneration, getLastJoinedGuildId } from "../voiceState";
 
+/** Statuses that say nothing about the guild: timeout, throttling, and bad or missing credentials. */
+const NOT_STALE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+
 /**
  * Whether a failed leave shows the bot rejected the named guild (a client error such as "not in
- * voice"), rather than a timeout, throttle or server fault that says nothing about the guild.
+ * voice"), rather than a timeout, throttle, auth failure or server fault that says nothing about the guild.
  * @param status The HTTP status, or null when the bot never answered.
  * @returns True when the remembered guild should be treated as stale.
  */
 function isStaleGuildRejection(status: number | null): boolean {
-	if (status === null || status === 408 || status === 429) {
+	if (status === null || NOT_STALE_STATUSES.has(status)) {
 		return false;
 	}
 	return status >= 400 && status < 500;

@@ -75,7 +75,7 @@ describe("LeaveVoiceAction", () => {
 		expect(getLastJoinedGuildId()).toBeNull();
 	});
 
-	it.each([408, 429, 500, 503])("keeps the guild and doesn't retry on a %i", async (status) => {
+	it.each([401, 403, 408, 429, 500, 503])("keeps the guild and doesn't retry on a %i", async (status) => {
 		setLastJoinedGuildId("g1");
 		vi.mocked(apiRequest).mockResolvedValue({ ok: false, status, error: "nope" });
 		const action = fakeAction();
