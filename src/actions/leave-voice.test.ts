@@ -74,4 +74,30 @@ describe("LeaveVoiceAction", () => {
 		expect(action.showAlert).toHaveBeenCalled();
 		expect(getLastJoinedGuildId()).toBeNull();
 	});
+
+	it.each([408, 429, 500, 503])("keeps the guild and doesn't retry on a %i", async (status) => {
+		setLastJoinedGuildId("g1");
+		vi.mocked(apiRequest).mockResolvedValue({ ok: false, status, error: "nope" });
+		const action = fakeAction();
+
+		await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }, action));
+
+		expect(apiRequest).toHaveBeenCalledTimes(1);
+		expect(action.showAlert).toHaveBeenCalled();
+		expect(getLastJoinedGuildId()).toBe("g1");
+	});
+
+	it("doesn't erase a guild a newer Join recorded while the leave was in flight", async () => {
+		setLastJoinedGuildId("g1");
+		vi.mocked(apiRequest)
+			.mockImplementationOnce(() => {
+				setLastJoinedGuildId("g2");
+				return Promise.resolve({ ok: false, status: 404, error: "not in voice" });
+			})
+			.mockResolvedValueOnce({ ok: false, status: 500, error: "boom" });
+
+		await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }));
+
+		expect(getLastJoinedGuildId()).toBe("g2");
+	});
 });

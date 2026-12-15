@@ -2,6 +2,8 @@
 // explicitly instead of relying on the bot finding the key owner in voice (which fails once the
 // owner has already left). In memory only: after a plugin restart Leave falls back to presence.
 let lastJoinedGuildId: string | null = null;
+// Bumped on every set, so a slow Leave can tell whether a newer Join (even to the same guild) landed.
+let generation = 0;
 
 /**
  * Records the guild a successful Join Voice targeted, or clears it with null.
@@ -9,6 +11,7 @@ let lastJoinedGuildId: string | null = null;
  */
 export function setLastJoinedGuildId(guildId: string | null): void {
 	lastJoinedGuildId = guildId;
+	generation += 1;
 }
 
 /**
@@ -17,4 +20,23 @@ export function setLastJoinedGuildId(guildId: string | null): void {
  */
 export function getLastJoinedGuildId(): string | null {
 	return lastJoinedGuildId;
+}
+
+/**
+ * The current version of the remembered guild; changes on every set.
+ * @returns A number to pass to `clearLastJoinedGuildIdIfUnchanged` later.
+ */
+export function getGuildStateGeneration(): number {
+	return generation;
+}
+
+/**
+ * Clears the remembered guild only if nothing has set it since `seenGeneration` was read, so a
+ * slow Leave can't erase a guild a newer Join recorded.
+ * @param seenGeneration The value `getGuildStateGeneration` returned before the request started.
+ */
+export function clearLastJoinedGuildIdIfUnchanged(seenGeneration: number): void {
+	if (generation === seenGeneration) {
+		setLastJoinedGuildId(null);
+	}
 }
