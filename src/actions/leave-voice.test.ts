@@ -94,10 +94,15 @@ describe("LeaveVoiceAction", () => {
 				setLastJoinedGuildId("g2");
 				return Promise.resolve({ ok: false, status: 403, error: "Key not approved for this guild" });
 			})
-			.mockResolvedValueOnce({ ok: false, status: 500, error: "boom" });
+			.mockResolvedValueOnce({ ok: true, data: {} });
+		const action = fakeAction();
 
-		await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }));
+		await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }, action));
 
+		// The superseded Leave must not send a guildless request that could end the new session.
+		expect(apiRequest).toHaveBeenCalledTimes(1);
+		expect(action.showAlert).toHaveBeenCalled();
+		expect(action.showOk).not.toHaveBeenCalled();
 		expect(getLastJoinedGuildId()).toBe("g2");
 	});
 });
