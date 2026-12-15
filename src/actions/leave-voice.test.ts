@@ -36,7 +36,7 @@ describe("LeaveVoiceAction", () => {
 		expect(apiRequest).toHaveBeenCalledWith(expect.anything(), "/voice/leave", {}, 5000);
 	});
 
-	it("alerts on a failed leave and keeps the server for a retry", async () => {
+	it("alerts on a network failure and keeps the server for a retry", async () => {
 		setLastJoinedGuildId("g1");
 		vi.mocked(apiRequest).mockResolvedValue({ ok: false, status: null, error: "timeout" });
 		const action = fakeAction();
@@ -46,5 +46,32 @@ describe("LeaveVoiceAction", () => {
 		expect(action.showAlert).toHaveBeenCalled();
 		expect(logFailure).toHaveBeenCalledWith("Leave Voice", expect.objectContaining({ ok: false }));
 		expect(getLastJoinedGuildId()).toBe("g1");
+	});
+
+	it("forgets a guild the bot rejects and retries without it", async () => {
+		setLastJoinedGuildId("g1");
+		vi.mocked(apiRequest)
+			.mockResolvedValueOnce({ ok: false, status: 404, error: "not in voice" })
+			.mockResolvedValueOnce({ ok: true, data: {} });
+		const action = fakeAction();
+
+		await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }, action));
+
+		expect(apiRequest).toHaveBeenNthCalledWith(1, expect.anything(), "/voice/leave", { guildId: "g1" }, 5000);
+		expect(apiRequest).toHaveBeenNthCalledWith(2, expect.anything(), "/voice/leave", {}, 5000);
+		expect(action.showOk).toHaveBeenCalled();
+		expect(action.showAlert).not.toHaveBeenCalled();
+		expect(getLastJoinedGuildId()).toBeNull();
+	});
+
+	it("still forgets the guild when the retry fails too", async () => {
+		setLastJoinedGuildId("g1");
+		vi.mocked(apiRequest).mockResolvedValue({ ok: false, status: 400, error: "not in voice" });
+		const action = fakeAction();
+
+		await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }, action));
+
+		expect(action.showAlert).toHaveBeenCalled();
+		expect(getLastJoinedGuildId()).toBeNull();
 	});
 });
