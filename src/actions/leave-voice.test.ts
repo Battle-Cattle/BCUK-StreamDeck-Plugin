@@ -87,6 +87,21 @@ describe("LeaveVoiceAction", () => {
 		expect(getLastJoinedGuildId()).toBe("g1");
 	});
 
+	it.each(["API key not approved for this server", "forbidden", "Forbidden by proxy"])(
+		"keeps the guild and doesn't retry on a 403 that isn't the bot's guild rejection (%s)",
+		async (error) => {
+			setLastJoinedGuildId("g1");
+			vi.mocked(apiRequest).mockResolvedValue({ ok: false, status: 403, error });
+			const action = fakeAction();
+
+			await new LeaveVoiceAction().onKeyDown(fakeEvent({ settings: {} }, action));
+
+			expect(apiRequest).toHaveBeenCalledTimes(1);
+			expect(action.showAlert).toHaveBeenCalled();
+			expect(getLastJoinedGuildId()).toBe("g1");
+		},
+	);
+
 	it("doesn't erase a guild a newer Join recorded while the leave was in flight", async () => {
 		setLastJoinedGuildId("g1");
 		vi.mocked(apiRequest)
