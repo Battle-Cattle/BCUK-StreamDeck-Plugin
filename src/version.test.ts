@@ -13,3 +13,14 @@ describe("version", () => {
 		expect(manifestVersion).toBe(`${packageVersion}.0`);
 	});
 });
+
+describe("macOS requirement", () => {
+	it("asks for at least 13.5, the oldest macOS Node 24 supports, in the manifest and README alike", () => {
+		const os = readJson("../com.expiredminotaur.bcuk.sdPlugin/manifest.json").OS as { Platform: string; MinimumVersion: string }[];
+		const mac = os.find((entry) => entry.Platform === "mac")?.MinimumVersion;
+		const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+
+		expect(mac).toBe("13.5");
+		expect(readme).toContain(`macOS ${mac}+`);
+	});
+});
