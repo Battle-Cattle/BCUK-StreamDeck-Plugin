@@ -21,6 +21,6 @@ describe("macOS requirement", () => {
 		const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 
 		expect(mac).toBe("13.5");
-		expect(readme).toContain(`macOS ${mac}+`);
+		expect(readme.split(/\r?\n/)).toContain(`- Windows 10+ or macOS ${mac}+`);
 	});
 });
