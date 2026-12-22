@@ -57,23 +57,6 @@ function leaveVoiceSvg(size) {
 }
 
 /**
- * Speaker with error X overlay
- * @param {number} size Width and height in pixels.
- * @returns {Buffer} The SVG.
- */
-function speakerErrorSvg(size) {
-	const s = size;
-	return Buffer.from(`
-		<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 24 24">
-			<rect width="24" height="24" fill="none"/>
-			<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z"
-			      fill="white" opacity="0.5"/>
-			<line x1="16" y1="8" x2="22" y2="14" stroke="#e74c3c" stroke-width="2.5" stroke-linecap="round"/>
-			<line x1="22" y1="8" x2="16" y2="14" stroke="#e74c3c" stroke-width="2.5" stroke-linecap="round"/>
-		</svg>`);
-}
-
-/**
  * Lightning bolt for trigger-command / toggle-command (dimmed for the "off" state)
  * @param {number} size Width and height in pixels.
  * @param {number} opacity The bolt's opacity.
@@ -187,10 +170,6 @@ await Promise.all([
 	// Key face — play-sfx default
 	makeIcon(`${root}/imgs/actions/play-sfx/key-default.png`, 72, DARK, speakerSvg(48)),
 	makeIcon(`${root}/imgs/actions/play-sfx/key-default@2x.png`, 144, DARK, speakerSvg(96)),
-
-	// Key face — play-sfx error (persistent 401/404 state)
-	makeIcon(`${root}/imgs/actions/play-sfx/key-error.png`, 72, DARK_RED, speakerErrorSvg(48)),
-	makeIcon(`${root}/imgs/actions/play-sfx/key-error@2x.png`, 144, DARK_RED, speakerErrorSvg(96)),
 
 	// Action picker icons — join-voice
 	makeIcon(`${root}/imgs/actions/join-voice/icon.png`, 28, DARK, headphonesSvg(20)),
