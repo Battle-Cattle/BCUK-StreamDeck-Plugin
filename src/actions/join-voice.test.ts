@@ -24,7 +24,7 @@ describe("JoinVoiceAction", () => {
 
 		await new JoinVoiceAction().onKeyDown(fakeEvent({ settings: { channelId: "c1", guildId: "g1" } }, action));
 
-		expect(apiRequest).toHaveBeenCalledWith(expect.anything(), "/voice/join", { channelId: "c1" }, undefined);
+		expect(apiRequest).toHaveBeenCalledWith(expect.anything(), "/voice/join", { channelId: "c1" }, 35_000);
 		expect(action.showOk).toHaveBeenCalled();
 		expect(getLastJoinedGuildId()).toBe("g1");
 	});

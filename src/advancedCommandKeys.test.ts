@@ -16,6 +16,7 @@ vi.mock("./advancedCommandList", async () => {
 
 import { apiRequest, logFailure } from "./apiClient";
 import { invalidateAdvancedCommandList } from "./advancedCommandList";
+import { whenGlobalSettingsLoaded } from "./globalSettings";
 import { forgetKey, stateFor, syncToggleState, toggleCommand, trackedKeyCount, triggerCommand } from "./advancedCommandKeys";
 
 let keyCount = 0;
@@ -110,21 +111,61 @@ describe("syncToggleState", () => {
 		expect(k.setState).toHaveBeenCalledWith(0);
 	});
 
-	it("leaves the key alone when unset, gone or unreachable", async () => {
+	it("leaves an unconfigured key alone, without calling the bot", async () => {
 		const unset = key();
 		await syncToggleState(unset, "");
 		expect(apiRequest).not.toHaveBeenCalled();
+		expect(unset.showAlert).not.toHaveBeenCalled();
+	});
 
+	it("alerts when the command no longer exists", async () => {
 		vi.mocked(apiRequest).mockResolvedValueOnce({ ok: true, data: { commands: [] } });
 		const gone = key();
 		await syncToggleState(gone, "7");
 		expect(gone.setState).not.toHaveBeenCalled();
+		expect(gone.showAlert).toHaveBeenCalled();
+	});
 
+	it("alerts when the bot can't be reached", async () => {
 		vi.mocked(apiRequest).mockResolvedValueOnce({ ok: false, status: null, error: "offline" });
 		const offline = key();
 		await syncToggleState(offline, "7");
 		expect(offline.setState).not.toHaveBeenCalled();
+		expect(offline.showAlert).toHaveBeenCalled();
 		expect(logFailure).toHaveBeenCalled();
+	});
+
+	it("doesn't ask the bot until the global settings have loaded", async () => {
+		const settings = deferred<void>();
+		vi.mocked(whenGlobalSettingsLoaded).mockReturnValueOnce(settings.promise);
+		vi.mocked(apiRequest).mockResolvedValue({ ok: true, data: { commands: [{ id: 7, name: "Hydrate", isEnabled: true }] } });
+		const k = key();
+
+		const sync = syncToggleState(k, "7");
+		await Promise.resolve();
+		expect(apiRequest).not.toHaveBeenCalled();
+		settings.resolve();
+		await sync;
+
+		expect(k.setState).toHaveBeenCalledWith(0);
+	});
+
+	it.each([
+		["a failed sync", { ok: false as const, status: null, error: "offline" }],
+		["a sync for a deleted command", { ok: true as const, data: { commands: [] } }],
+	])("doesn't alert for %s that was superseded", async (_name, outcome) => {
+		const stale = deferred<unknown>();
+		vi.mocked(apiRequest)
+			.mockReturnValueOnce(stale.promise as never)
+			.mockResolvedValueOnce({ ok: true, data: { commands: [{ id: 8, name: "Stretch", isEnabled: false }] } });
+		const k = key();
+
+		const first = syncToggleState(k, "7");
+		await syncToggleState(k, "8");
+		stale.resolve(outcome);
+		await first;
+
+		expect(k.showAlert).not.toHaveBeenCalled();
 	});
 
 	it("discards a sync superseded by a newer sync for another command", async () => {
@@ -152,6 +193,7 @@ describe("syncToggleState", () => {
 		const k = key();
 
 		const sync = syncToggleState(k, "7");
+		await Promise.resolve(); // let the sync send its request before the press
 		await toggleCommand(k, "7");
 		stale.resolve({ ok: true, data: { commands: [{ id: 7, name: "Hydrate", isEnabled: true }] } });
 		await sync;

@@ -7,6 +7,9 @@ import { flattenGuildChannels, type VoiceChannel } from "../voiceChannels";
 import { setLastJoinedGuildId } from "../voiceState";
 import { CatalogAction } from "./catalogAction";
 
+/** How long to wait for a join: the bot itself allows 30s for the voice connection. */
+const JOIN_VOICE_TIMEOUT_MS = 35_000;
+
 // Per-button settings: just the chosen channel (and its guild, so Leave Voice can target it).
 // The channel list for the dropdown lives in `catalog`, not here — see play-sfx.ts for why.
 interface JoinVoiceSettings extends JsonObject {
@@ -46,6 +49,7 @@ export class JoinVoiceAction extends CatalogAction<JoinVoiceSettings, VoiceChann
 			label: "Join Voice",
 			path: "/voice/join",
 			body: { channelId },
+			timeoutMs: JOIN_VOICE_TIMEOUT_MS,
 			onOk: () => setLastJoinedGuildId(guildId || null),
 		});
 	}

@@ -51,6 +51,20 @@ describe("initGlobalSettings's initial request", () => {
 		expect(api.hasGlobalSettings()).toBe(true);
 	});
 
+	it("releases whenGlobalSettingsLoaded at the first delivery", async () => {
+		const { sd, api } = await freshApi();
+		vi.mocked(sd.settings.getGlobalSettings).mockResolvedValueOnce({ serverUrl: "https://reply.example", apiKey: "r" });
+		const loaded = vi.fn();
+		const waiting = api.whenGlobalSettingsLoaded().then(loaded);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(loaded).not.toHaveBeenCalled();
+
+		api.initGlobalSettings();
+		await waiting;
+
+		expect(api.getConnection().apiKey).toBe("r");
+	});
+
 	it("keeps a save that arrives before the reply", async () => {
 		const { sd, api } = await freshApi();
 		let reply: ((settings: Record<string, string>) => void) | undefined;
