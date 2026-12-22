@@ -152,6 +152,7 @@ describe("fetchAdvancedCommandList", () => {
 		const other = key();
 
 		const sync = syncToggleState(other, "7");
+		await Promise.resolve(); // let the sync send its request before the press
 		await toggleCommand(pressed, "7");
 		stale.resolve(list); // still says enabled
 		await sync;

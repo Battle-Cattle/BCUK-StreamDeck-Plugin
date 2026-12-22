@@ -1,6 +1,7 @@
 import type { JsonValue } from "@elgato/utils";
 import { apiRequest, logFailure, QUICK_KEY_PRESS_TIMEOUT_MS } from "./apiClient";
-import { getConnection } from "./globalSettings";
+import streamDeck from "@elgato/streamdeck";
+import { getConnection, whenGlobalSettingsLoaded } from "./globalSettings";
 import { alertNotConfigured, type FeedbackKey, pressRequest } from "./keyRequest";
 import { fetchAdvancedCommandList, invalidateAdvancedCommandList } from "./advancedCommandList";
 import { parseCommandId, toAdvancedCommands } from "./advancedCommands";
@@ -148,9 +149,10 @@ async function failToggle(key: CommandKey, commandId: number, failure: { status:
 
 /**
  * Shows a button's command's current enabled state, read from the bot's command list (shared with
- * other keys syncing at about the same time, see `fetchAdvancedCommandList`). Leaves the key as it is
- * when no command is chosen, it no longer exists, the bot can't be reached, or a newer sync or
- * key press started while this one's request was in flight.
+ * other keys syncing at about the same time, see `fetchAdvancedCommandList`). Waits for the global
+ * settings first. A key has only on and off states, not "unknown", so it shows an alert when the
+ * list can't be fetched or the command no longer exists. Does nothing more when no command is
+ * chosen, or a newer sync or key press started while this one was waiting.
  * @param key The key to update.
  * @param savedId The button's saved command id.
  */
@@ -158,12 +160,20 @@ export async function syncToggleState(key: CommandKey, savedId: JsonValue | unde
 	const generation = nextGeneration(key);
 	const commandId = parseCommandId(savedId);
 	if (commandId === null) return;
+	await whenGlobalSettingsLoaded();
 	// Shared with every other key syncing at the same time (e.g. a page of Toggle keys appearing).
 	const result = await fetchAdvancedCommandList(getConnection());
 	if (!result.ok) {
 		logFailure("Toggle Command state", result);
+		if (isCurrent(key, generation)) await key.showAlert();
 		return;
 	}
+	if (!isCurrent(key, generation)) return;
 	const command = toAdvancedCommands(result.data.commands).find((c) => c.id === commandId);
-	if (command && isCurrent(key, generation)) await key.setState(stateFor(command.isEnabled));
+	if (!command) {
+		streamDeck.logger.warn(`Toggle Command state: command ${commandId} no longer exists.`);
+		await key.showAlert();
+		return;
+	}
+	await key.setState(stateFor(command.isEnabled));
 }

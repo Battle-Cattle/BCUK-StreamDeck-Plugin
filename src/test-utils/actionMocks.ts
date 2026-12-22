@@ -74,7 +74,8 @@ export function apiClientModuleMock() {
 }
 
 /**
- * A `vi.mock("../globalSettings", ...)` module whose `getConnection` returns a fixed connection.
+ * A `vi.mock("../globalSettings", ...)` module whose `getConnection` returns a fixed connection
+ * and whose settings have already loaded.
  * `vi.mock` factories are hoisted, so call this from
  * `async () => (await import(...)).globalSettingsModuleMock()`.
  * @returns The mocked module.
@@ -82,5 +83,6 @@ export function apiClientModuleMock() {
 export function globalSettingsModuleMock() {
 	return {
 		getConnection: vi.fn(() => ({ serverUrl: "https://bot.example", apiKey: "k" })),
+		whenGlobalSettingsLoaded: vi.fn(() => Promise.resolve()),
 	};
 }

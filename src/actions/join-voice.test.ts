@@ -24,7 +24,7 @@ describe("JoinVoiceAction", () => {
 
 		await new JoinVoiceAction().onKeyDown(fakeEvent({ settings: { channelId: "c1", guildId: "g1" } }, action));
 
-		expect(apiRequest).toHaveBeenCalledWith(expect.anything(), "/voice/join", { channelId: "c1" }, undefined);
+		expect(apiRequest).toHaveBeenCalledWith(expect.anything(), "/voice/join", { channelId: "c1" }, 35_000);
 		expect(action.showOk).toHaveBeenCalled();
 		expect(getLastJoinedGuildId()).toBe("g1");
 	});
@@ -48,6 +48,37 @@ describe("JoinVoiceAction", () => {
 		expect(action.showAlert).toHaveBeenCalled();
 		expect(logFailure).toHaveBeenCalledWith("Join Voice", expect.objectContaining({ ok: false }));
 		expect(getLastJoinedGuildId()).toBe("g0");
+	});
+
+	it("keeps the later press's server when an earlier join answers last", async () => {
+		let answerFirst!: (value: { ok: true; data: unknown }) => void;
+		vi.mocked(apiRequest)
+			.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }) as never)
+			.mockResolvedValueOnce({ ok: true, data: {} });
+		const join = new JoinVoiceAction();
+
+		const first = join.onKeyDown(fakeEvent({ settings: { channelId: "c1", guildId: "g1" } }));
+		await join.onKeyDown(fakeEvent({ settings: { channelId: "c2", guildId: "g2" } }));
+		answerFirst({ ok: true, data: {} });
+		await first;
+
+		expect(getLastJoinedGuildId()).toBe("g2");
+	});
+
+	it("records an earlier join that answers after Leave cleared the later one", async () => {
+		let answerFirst!: (value: { ok: true; data: unknown }) => void;
+		vi.mocked(apiRequest)
+			.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }) as never)
+			.mockResolvedValueOnce({ ok: true, data: {} });
+		const join = new JoinVoiceAction();
+
+		const first = join.onKeyDown(fakeEvent({ settings: { channelId: "c1", guildId: "g1" } }));
+		await join.onKeyDown(fakeEvent({ settings: { channelId: "c2", guildId: "g2" } }));
+		setLastJoinedGuildId(null); // Leave Voice
+		answerFirst({ ok: true, data: {} });
+		await first;
+
+		expect(getLastJoinedGuildId()).toBe("g1");
 	});
 
 	it("forgets the server after joining a channel saved without one", async () => {

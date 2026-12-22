@@ -51,6 +51,44 @@ describe("initGlobalSettings's initial request", () => {
 		expect(api.hasGlobalSettings()).toBe(true);
 	});
 
+	it("releases whenGlobalSettingsLoaded at the first delivery", async () => {
+		const { sd, api } = await freshApi();
+		vi.mocked(sd.settings.getGlobalSettings).mockResolvedValueOnce({ serverUrl: "https://reply.example", apiKey: "r" });
+		const loaded = vi.fn();
+		const waiting = api.whenGlobalSettingsLoaded().then(loaded);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(loaded).not.toHaveBeenCalled();
+
+		api.initGlobalSettings();
+		await waiting;
+
+		expect(api.getConnection().apiKey).toBe("r");
+	});
+
+	it("releases whenGlobalSettingsLoaded when the request fails", async () => {
+		const { sd, api } = await freshApi();
+		vi.mocked(sd.settings.getGlobalSettings).mockRejectedValueOnce(new Error("socket closed"));
+		api.initGlobalSettings();
+
+		await api.whenGlobalSettingsLoaded();
+
+		expect(api.hasGlobalSettings()).toBe(false);
+	});
+
+	it("still applies a delivery that follows a failed request", async () => {
+		const { sd, api } = await freshApi();
+		vi.mocked(sd.settings.getGlobalSettings).mockRejectedValueOnce(new Error("socket closed"));
+		api.initGlobalSettings();
+		await api.whenGlobalSettingsLoaded();
+
+		const onSettings = vi.mocked(sd.settings.onDidReceiveGlobalSettings).mock.calls.at(-1)![0] as (
+			ev: { settings: Record<string, unknown> },
+		) => void;
+		onSettings({ settings: { serverUrl: "https://late.example", apiKey: "l" } });
+
+		expect(api.getConnection()).toEqual({ serverUrl: "https://late.example", apiKey: "l" });
+	});
+
 	it("keeps a save that arrives before the reply", async () => {
 		const { sd, api } = await freshApi();
 		let reply: ((settings: Record<string, string>) => void) | undefined;

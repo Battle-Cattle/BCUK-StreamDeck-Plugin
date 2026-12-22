@@ -12,6 +12,10 @@ export interface GlobalSettings extends JsonObject {
 let globalSettings: GlobalSettings = { serverUrl: "", apiKey: "" };
 let globalSettingsLoaded = false;
 const globalSettingsListeners = new Set<() => void>();
+let markLoaded: () => void;
+const firstDelivery = new Promise<void>((resolve) => {
+	markLoaded = resolve;
+});
 
 /**
  * Starts tracking the global settings. Call once, before `streamDeck.connect()`. Stream Deck sends
@@ -25,7 +29,11 @@ export function initGlobalSettings(): void {
 		(settings) => {
 			if (!globalSettingsLoaded) applyGlobalSettings(settings);
 		},
-		(err: unknown) => streamDeck.logger.error(`Couldn't read the global settings: ${String(err)}`),
+		(err: unknown) => {
+			streamDeck.logger.error(`Couldn't read the global settings: ${String(err)}`);
+			// Release anything waiting, so it fails visibly instead of hanging.
+			markLoaded();
+		},
 	);
 }
 
@@ -36,6 +44,7 @@ export function initGlobalSettings(): void {
 function applyGlobalSettings(raw: JsonObject): void {
 	globalSettings = readGlobalSettings(raw);
 	globalSettingsLoaded = true;
+	markLoaded();
 	warnIfInsecure(globalSettings.serverUrl);
 	for (const listener of globalSettingsListeners) listener();
 }
@@ -46,6 +55,15 @@ function applyGlobalSettings(raw: JsonObject): void {
  */
 export function hasGlobalSettings(): boolean {
 	return globalSettingsLoaded;
+}
+
+/**
+ * Waits for the global settings, for work started as Stream Deck connects (a key can appear before
+ * they arrive).
+ * @returns Resolves once the first delivery has arrived, or the initial request has failed.
+ */
+export function whenGlobalSettingsLoaded(): Promise<void> {
+	return firstDelivery;
 }
 
 /**
