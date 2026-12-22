@@ -65,6 +65,16 @@ describe("initGlobalSettings's initial request", () => {
 		expect(api.getConnection().apiKey).toBe("r");
 	});
 
+	it("releases whenGlobalSettingsLoaded when the request fails", async () => {
+		const { sd, api } = await freshApi();
+		vi.mocked(sd.settings.getGlobalSettings).mockRejectedValueOnce(new Error("socket closed"));
+		api.initGlobalSettings();
+
+		await api.whenGlobalSettingsLoaded();
+
+		expect(api.hasGlobalSettings()).toBe(false);
+	});
+
 	it("keeps a save that arrives before the reply", async () => {
 		const { sd, api } = await freshApi();
 		let reply: ((settings: Record<string, string>) => void) | undefined;

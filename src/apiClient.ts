@@ -19,8 +19,9 @@ export const QUICK_KEY_PRESS_TIMEOUT_MS = 5_000;
 type ApiFailure = Extract<ApiResult<never>, { ok: false }>;
 
 /**
- * Calls the bot's Stream Deck API and parses its JSON response. Success is judged by the HTTP
- * status alone: the bot sends the envelope's `ok: false` (with `error`) only on a non-2xx status.
+ * Calls the bot's Stream Deck API and parses its JSON response. A call succeeds on a 2xx status
+ * with a JSON body. The body's `ok` isn't read: the bot sends `ok: false` (with `error`) only on a
+ * non-2xx status.
  * @param conn Server URL and API key to use.
  * @param path Path under `/api/streamdeck`, e.g. `/sfx`.
  * @param body JSON body to POST; omit for a GET.

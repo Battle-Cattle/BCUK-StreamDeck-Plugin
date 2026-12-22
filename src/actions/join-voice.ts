@@ -18,6 +18,23 @@ interface JoinVoiceSettings extends JsonObject {
 	guildId: string;
 }
 
+/** Presses are numbered so a join that answers late can't undo a later press's record. */
+let lastPress = 0;
+/** The number of the press whose server Leave Voice currently remembers. */
+let recordedPress = 0;
+
+/**
+ * Remembers a successful join's server for Leave Voice, unless a later press has already recorded
+ * its own (joins to different servers can answer out of order).
+ * @param press The join's press number.
+ * @param guildId The joined server, or "" if the button was saved without one.
+ */
+function recordJoin(press: number, guildId: string | undefined): void {
+	if (press < recordedPress) return;
+	recordedPress = press;
+	setLastJoinedGuildId(guildId || null);
+}
+
 @action({ UUID: "com.expiredminotaur.bcuk.join" })
 export class JoinVoiceAction extends CatalogAction<JoinVoiceSettings, VoiceChannel> {
 	/** Creates the action with its voice channel dropdown list. */
@@ -45,12 +62,13 @@ export class JoinVoiceAction extends CatalogAction<JoinVoiceSettings, VoiceChann
 			await alertNotConfigured(ev.action, "Join Voice: no channel configured.");
 			return;
 		}
+		const press = ++lastPress;
 		await pressRequest(ev.action, {
 			label: "Join Voice",
 			path: "/voice/join",
 			body: { channelId },
 			timeoutMs: JOIN_VOICE_TIMEOUT_MS,
-			onOk: () => setLastJoinedGuildId(guildId || null),
+			onOk: () => recordJoin(press, guildId),
 		});
 	}
 

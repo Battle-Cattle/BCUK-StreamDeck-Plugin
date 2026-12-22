@@ -50,6 +50,21 @@ describe("JoinVoiceAction", () => {
 		expect(getLastJoinedGuildId()).toBe("g0");
 	});
 
+	it("keeps the later press's server when an earlier join answers last", async () => {
+		let answerFirst!: (value: { ok: true; data: unknown }) => void;
+		vi.mocked(apiRequest)
+			.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }) as never)
+			.mockResolvedValueOnce({ ok: true, data: {} });
+		const join = new JoinVoiceAction();
+
+		const first = join.onKeyDown(fakeEvent({ settings: { channelId: "c1", guildId: "g1" } }));
+		await join.onKeyDown(fakeEvent({ settings: { channelId: "c2", guildId: "g2" } }));
+		answerFirst({ ok: true, data: {} });
+		await first;
+
+		expect(getLastJoinedGuildId()).toBe("g2");
+	});
+
 	it("forgets the server after joining a channel saved without one", async () => {
 		setLastJoinedGuildId("g0");
 		vi.mocked(apiRequest).mockResolvedValue({ ok: true, data: {} });
