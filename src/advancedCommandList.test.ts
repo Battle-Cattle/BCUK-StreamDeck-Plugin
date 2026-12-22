@@ -83,6 +83,24 @@ describe("fetchAdvancedCommandList", () => {
 		expect(apiRequest).toHaveBeenCalledTimes(3);
 	});
 
+	it("keeps a newer request when an older one it replaced fails", async () => {
+		const older = deferred<unknown>();
+		const newer = deferred<unknown>();
+		vi.mocked(apiRequest).mockReturnValueOnce(older.promise as never).mockReturnValueOnce(newer.promise as never);
+		const other = { ...connection, apiKey: "other" };
+
+		const first = fetchAdvancedCommandList(connection);
+		const second = fetchAdvancedCommandList(other);
+		older.resolve({ ok: false, status: null, error: "offline" });
+		await first;
+		const joined = fetchAdvancedCommandList(other);
+		newer.resolve(list);
+
+		expect(await second).toEqual(list);
+		expect(await joined).toEqual(list);
+		expect(apiRequest).toHaveBeenCalledTimes(2);
+	});
+
 	it("fetches again after the list is invalidated, e.g. by a toggle press", async () => {
 		vi.mocked(apiRequest).mockResolvedValue(list);
 

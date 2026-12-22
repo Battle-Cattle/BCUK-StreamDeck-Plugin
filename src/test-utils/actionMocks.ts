@@ -31,6 +31,8 @@ export function fakeEvent<T>(payload: T, action = fakeAction()) {
 export interface CatalogSpy {
 	show: ReturnType<typeof vi.fn>;
 	refresh: ReturnType<typeof vi.fn>;
+	/** What the action constructed the catalog with, for testing its callbacks. */
+	options?: { parse: (body: Record<string, unknown>) => unknown };
 }
 
 /**
@@ -52,7 +54,7 @@ export function inspectorCatalogModuleMock(instances: CatalogSpy[]) {
 		InspectorCatalog: class implements CatalogSpy {
 			show = vi.fn();
 			refresh = vi.fn();
-			constructor() {
+			constructor(readonly options: CatalogSpy["options"]) {
 				instances.push(this);
 			}
 		},

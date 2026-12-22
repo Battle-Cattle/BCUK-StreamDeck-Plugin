@@ -81,9 +81,10 @@ describe("initGlobalSettings's initial request", () => {
 		api.initGlobalSettings();
 		await api.whenGlobalSettingsLoaded();
 
-		const onSettings = vi.mocked(sd.settings.onDidReceiveGlobalSettings).mock.calls.at(-1)![0] as (
-			ev: { settings: Record<string, unknown> },
-		) => void;
+		const onSettings = vi.mocked(sd.settings.onDidReceiveGlobalSettings).mock.calls.at(-1)?.[0] as
+			| ((ev: { settings: Record<string, unknown> }) => void)
+			| undefined;
+		if (!onSettings) throw new Error("initGlobalSettings didn't register a listener");
 		onSettings({ settings: { serverUrl: "https://late.example", apiKey: "l" } });
 
 		expect(api.getConnection()).toEqual({ serverUrl: "https://late.example", apiKey: "l" });
