@@ -66,4 +66,14 @@ describe("PlaySfxAction", () => {
 		expect(catalog.show).toHaveBeenCalledTimes(1);
 		expect(catalog.refresh).toHaveBeenCalledExactlyOnceWith({ serverUrl: "https://bot.example", apiKey: "k" });
 	});
+
+	it("parses the triggers list, and rejects a body without one", () => {
+		new PlaySfxAction();
+		const { parse } = catalogs.instances.at(-1)!.options!;
+
+		expect(parse({ triggers: [{ triggerCommand: "!clap", categoryName: "Fun" }] }))
+			.toEqual([{ triggerCommand: "!clap", categoryName: "Fun" }]);
+		expect(parse({})).toBeNull();
+		expect(parse({ triggers: "nope" })).toBeNull();
+	});
 });

@@ -122,6 +122,15 @@ describe("describeNetworkError", () => {
 		expect(describeNetworkError(new TypeError("fetch failed", { cause }))).toBe("TypeError: fetch failed (ECONNRESET)");
 	});
 
+	it("adds nothing for a cause with neither a code nor a message", () => {
+		expect(describeNetworkError(new TypeError("fetch failed", { cause: {} }))).toBe("TypeError: fetch failed");
+	});
+
+	it("uses the code when the cause's message isn't a string", () => {
+		const cause = { code: "ECONNRESET", message: 42 };
+		expect(describeNetworkError(new TypeError("fetch failed", { cause }))).toBe("TypeError: fetch failed (ECONNRESET)");
+	});
+
 	it("falls back to the error itself when there is no cause", () => {
 		expect(describeNetworkError(new TypeError("fetch failed"))).toBe("TypeError: fetch failed");
 		expect(describeNetworkError("boom")).toBe("boom");

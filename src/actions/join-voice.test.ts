@@ -109,6 +109,16 @@ describe("JoinVoiceAction", () => {
 		expect(action.setSettings).not.toHaveBeenCalled();
 	});
 
+	it("parses the guilds list, and rejects a body without one", () => {
+		new JoinVoiceAction();
+		const { parse } = catalogs.instances.at(-1)!.options!;
+
+		expect(parse({ guilds: [{ guildId: "g1", channels: [{ id: "c1", name: "General" }] }] }))
+			.toEqual([expect.objectContaining({ id: "c1", guildId: "g1" })]);
+		expect(parse({})).toBeNull();
+		expect(parse({ guilds: "nope" })).toBeNull();
+	});
+
 	it("sends its catalog to the property inspector and refreshes it on request", async () => {
 		const join = new JoinVoiceAction();
 		const catalog = catalogs.instances.at(-1)!;
