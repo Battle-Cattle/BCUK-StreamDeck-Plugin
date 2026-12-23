@@ -1,4 +1,4 @@
-import type { JsonValue } from "@elgato/utils";
+import type { JsonValue } from "../json";
 import { action, type KeyDownEvent, type WillAppearEvent } from "@elgato/streamdeck";
 import { fillMissingSettings } from "../buttonSettings";
 import { InspectorCatalog } from "../inspectorCatalog";

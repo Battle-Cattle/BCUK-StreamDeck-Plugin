@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "./json";
 import { asObject, asString } from "./json";
 
 /** A voice channel offered in Join Voice's dropdown, tagged with the server it belongs to. */

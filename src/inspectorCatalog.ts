@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "./json";
 import streamDeck from "@elgato/streamdeck";
 import { apiRequest, logFailure } from "./apiClient";
 import { getConnection, hasGlobalSettings, onGlobalSettingsChanged } from "./globalSettings";

@@ -1,4 +1,4 @@
-import type { JsonObject } from "@elgato/utils";
+import type { JsonObject } from "../json";
 
 /** One stored-settings input and the connection both implementations must read from it. */
 export interface GlobalSettingsCase {

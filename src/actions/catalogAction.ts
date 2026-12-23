@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "../json";
 import streamDeck, { type SendToPluginEvent, SingletonAction } from "@elgato/streamdeck";
 import type { InspectorCatalog } from "../inspectorCatalog";
 import { asObject } from "../json";
