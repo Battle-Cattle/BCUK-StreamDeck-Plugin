@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "../json";
 import { toAdvancedCommands, type AdvancedCommand } from "../advancedCommands";
 import { InspectorCatalog } from "../inspectorCatalog";
 

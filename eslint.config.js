@@ -164,6 +164,15 @@ export default tseslint.config(
 		rules: { "no-console": "off" },
 	},
 	{
+		// Qlty runs ESLint without node_modules, so a type from a package is unresolved there.
+		files: ["src/**/*.ts"],
+		rules: {
+			"no-restricted-imports": ["error", { paths: [{ name: "@elgato/utils", message: "Import the JSON types from src/json.ts." }] }],
+			// The rule above doesn't see the inline form, `import("@elgato/utils").JsonValue`.
+			"no-restricted-syntax": ["error", { selector: "TSImportType[source.value='@elgato/utils']", message: "Import the JSON types from src/json.ts." }],
+		},
+	},
+	{
 		// Complexity/simplification rules from SonarJS, source files only. cognitive-complexity is the
 		// metric Qlty's "function complexity" smell uses, so this catches that review finding locally.
 		files: ["src/**/*.ts"],

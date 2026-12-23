@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "./json";
 import streamDeck from "@elgato/streamdeck";
 import { type Connection, warnIfInsecure } from "./serverUrl";
 

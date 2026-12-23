@@ -1,4 +1,4 @@
-import type { JsonValue } from "@elgato/utils";
+import type { JsonValue } from "./json";
 import { apiRequest, type ApiResult, QUICK_KEY_PRESS_TIMEOUT_MS } from "./apiClient";
 import { type Connection, connectionKey } from "./serverUrl";
 

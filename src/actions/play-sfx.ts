@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "../json";
 import { action, type KeyDownEvent, type WillAppearEvent } from "@elgato/streamdeck";
 import { QUICK_KEY_PRESS_TIMEOUT_MS } from "../apiClient";
 import { InspectorCatalog } from "../inspectorCatalog";

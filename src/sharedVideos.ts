@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "./json";
 import { asObject, asString } from "./json";
 
 /** One enabled shared video, as offered in the Play Shared Video dropdown. */

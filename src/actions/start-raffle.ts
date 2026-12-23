@@ -1,5 +1,5 @@
 import { action, type KeyDownEvent, SingletonAction, type WillAppearEvent } from "@elgato/streamdeck";
-import type { JsonValue } from "@elgato/utils";
+import type { JsonValue } from "../json";
 import { fillMissingSettings } from "../buttonSettings";
 import { startRaffle } from "../raffleKeys";
 

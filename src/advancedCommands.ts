@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+import type { JsonObject, JsonValue } from "./json";
 import { asObject, asString } from "./json";
 
 /** One of the key owner's advanced commands, as offered in the Trigger/Toggle Command dropdowns. */

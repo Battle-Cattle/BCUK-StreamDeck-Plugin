@@ -1,4 +1,4 @@
-import type { JsonObject } from "@elgato/utils";
+import type { JsonObject } from "./json";
 
 /** The part of a Stream Deck action instance that saves its per-button settings. */
 export interface SettingsKey<T extends JsonObject> {

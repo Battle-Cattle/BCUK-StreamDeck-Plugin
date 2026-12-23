@@ -1,4 +1,11 @@
-import type { JsonObject, JsonValue } from "@elgato/utils";
+// The same shapes as `@elgato/utils`' types, declared here so type-aware lint can resolve them
+// without node_modules: Qlty runs ESLint that way, and reads an unresolved import as `any`.
+
+/** A JSON object. */
+export type JsonObject = { [key: string]: JsonValue };
+
+/** Any JSON value, or undefined for a missing field. */
+export type JsonValue = JsonObject | boolean | number | string | null | undefined | JsonValue[];
 
 /**
  * Narrows a JSON value to a plain object (not null, not an array), or returns null.
