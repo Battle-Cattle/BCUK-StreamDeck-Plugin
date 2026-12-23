@@ -168,6 +168,8 @@ export default tseslint.config(
 		files: ["src/**/*.ts"],
 		rules: {
 			"no-restricted-imports": ["error", { paths: [{ name: "@elgato/utils", message: "Import the JSON types from src/json.ts." }] }],
+			// The rule above doesn't see the inline form, `import("@elgato/utils").JsonValue`.
+			"no-restricted-syntax": ["error", { selector: "TSImportType[source.value='@elgato/utils']", message: "Import the JSON types from src/json.ts." }],
 		},
 	},
 	{
