@@ -62,9 +62,27 @@ function receiveSave(raw: JsonObject): void {
 		applyGlobalSettings(raw);
 		return;
 	}
-	void saveGlobalSettings({ ...globalSettings, serverUrl: saved.serverUrl }).catch((err: unknown) => {
+	applyGlobalSettings({ ...globalSettings, serverUrl: saved.serverUrl });
+	void writeBack();
+}
+
+// How long to wait before each further attempt to write a correction.
+const WRITE_RETRY_DELAYS_MS = [1000, 5000];
+
+/**
+ * Writes the current settings over an out-of-date panel save, trying again if Stream Deck rejects
+ * it: what's left stored would otherwise be loaded as current after a restart.
+ * @param attempt How many attempts have failed so far.
+ * @returns Resolves once this attempt is over; a retry runs later.
+ */
+async function writeBack(attempt = 0): Promise<void> {
+	try {
+		await streamDeck.settings.setGlobalSettings(globalSettings);
+	} catch (err) {
 		streamDeck.logger.error(`Couldn't restore the login in the settings: ${String(err)}`);
-	});
+		const delay = WRITE_RETRY_DELAYS_MS[attempt];
+		if (delay !== undefined) setTimeout(() => void writeBack(attempt + 1), delay);
+	}
 }
 
 /**

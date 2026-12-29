@@ -224,6 +224,33 @@ describe("log in", () => {
 		}
 	});
 
+	it("doesn't say logged in when the Server URL changed during the login's own check", async () => {
+		const realFetch = fetch;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let checks = 0;
+		// Hold only the login's own check.
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			if (String(input).endsWith("/api/key") && ++checks === 1) await held;
+			return realFetch(input, init);
+		});
+		try {
+			const attempt = panel("logIn");
+			await vi.waitFor(() => expect(checks).toBe(1));
+
+			await saveGlobalSettings({ ...getStoredSettings(), serverUrl: "https://other.example" });
+			release();
+			await attempt;
+
+			expect(lastState()).toEqual({ event: "authState", status: "loggedOut" });
+		} finally {
+			release();
+			spy.mockRestore();
+		}
+	});
+
 	it("leaves a newer attempt in place when an older one's save fails", async () => {
 		let fail = () => {};
 		const write = new Promise<void>((_resolve, reject) => {

@@ -196,13 +196,27 @@ describe("a panel save made from an outdated copy", () => {
 		expect(getStoredSettings()).toEqual({ serverUrl: "https://a.example", apiKey: "pasted", keyRevision });
 	});
 
-	it("logs a correction it couldn't write", async () => {
+	it.each([
+		["until one succeeds", 1, 2],
+		["a limited number of times", 5, 3],
+	])("retries a correction Stream Deck rejects %s", async (_what, failures, writes) => {
 		const save = panelSaves();
 		await saveGlobalSettings(loggedIn);
-		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no"));
+		const write = vi.mocked(streamDeck.settings.setGlobalSettings);
+		write.mockClear();
+		for (let i = 0; i < failures; i++) write.mockRejectedValueOnce(new Error("no"));
+		vi.useFakeTimers();
+		let made = 0;
+		try {
+			save({ serverUrl: "https://a.example", apiKey: "" });
+			await vi.advanceTimersByTimeAsync(60_000);
+			made = write.mock.calls.length;
+		} finally {
+			vi.useRealTimers();
+			write.mockReset(); // Drops any rejections left unused.
+		}
 
-		save({ serverUrl: "https://a.example", apiKey: "" });
-
-		await vi.waitFor(() => expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("restore the login")));
+		expect(made).toBe(writes);
+		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("restore the login"));
 	});
 });

@@ -178,6 +178,11 @@ async function finishLogin(baseUrl: string, apiKey: string, start: GlobalSetting
 	// Log out, a pasted key or another Log in may have happened while the bot was answering. A mere
 	// status check mustn't stop this state, as only it tells the panel to reload its list.
 	if (loginPending() || getStoredSettings().apiKey !== apiKey) return;
+	// A Server URL edit meanwhile means this login no longer describes the connection.
+	if (normalizeServerUrl(getStoredSettings().serverUrl) !== baseUrl) {
+		await sendCurrentState(getStoredSettings(), { message: notice });
+		return;
+	}
 	await send(withExtra(checkedState("loggedIn", check), { message: notice, justLoggedIn: true }));
 }
 
