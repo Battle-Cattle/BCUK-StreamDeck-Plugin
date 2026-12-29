@@ -272,6 +272,13 @@ describe("log in", () => {
 		await second;
 	});
 
+	it("won't log in to another machine over plain HTTP", async () => {
+		await panel("logIn", "http://192.168.1.5:3000");
+
+		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("needs an https://") });
+		expect(streamDeck.system.openUrl).not.toHaveBeenCalled();
+	});
+
 	it("asks for a Server URL first", async () => {
 		await panel("logIn", "  ");
 

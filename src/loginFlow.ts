@@ -13,7 +13,7 @@ import {
 	withExtra,
 } from "./authState";
 import { type GlobalSettings, getStoredSettings, saveGlobalSettings } from "./globalSettings";
-import { normalizeServerUrl } from "./serverUrl";
+import { isPlainHttpToRemote, normalizeServerUrl } from "./serverUrl";
 
 /**
  * Saves a new login key. If Stream Deck won't store it, the key is revoked and the old settings are
@@ -90,6 +90,18 @@ async function finishLogin(baseUrl: string, apiKey: string, start: GlobalSetting
 }
 
 /**
+ * Why a login can't start with this Server URL.
+ * @param baseUrl The normalised Server URL, or null if there's none.
+ * @returns The message to show, or undefined when it can.
+ */
+function loginRefusal(baseUrl: string | null): string | undefined {
+	if (!baseUrl) return "Enter the Server URL first.";
+	// The login hands a new key over this connection, so another machine must be reached over HTTPS.
+	if (isPlainHttpToRemote(baseUrl)) return "Log in needs an https:// Server URL. For plain HTTP, use an API key instead.";
+	return undefined;
+}
+
+/**
  * Logs in through the browser and saves the key. Pressing Log in again restarts: the earlier
  * attempt is abandoned.
  * @param panel The panel's Server URL.
@@ -97,8 +109,9 @@ async function finishLogin(baseUrl: string, apiKey: string, start: GlobalSetting
  */
 export async function logIn(panel: PanelConnection): Promise<void> {
 	const baseUrl = normalizeServerUrl(panel.serverUrl);
-	if (!baseUrl) {
-		await send({ event: "authState", status: "loggedOut", message: "Enter the Server URL first." });
+	const refusal = loginRefusal(baseUrl);
+	if (!baseUrl || refusal) {
+		await send({ event: "authState", status: "loggedOut", message: refusal });
 		return;
 	}
 	const attempt = startAttempt();
