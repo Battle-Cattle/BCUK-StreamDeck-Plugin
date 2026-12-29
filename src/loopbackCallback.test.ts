@@ -1,3 +1,4 @@
+import { get } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { type LoopbackCallback, startLoopbackCallback } from "./loopbackCallback";
 
@@ -37,6 +38,18 @@ describe("startLoopbackCallback", () => {
 		expect(received.code).toBe("real");
 		received.respond("ok");
 		await browser;
+	});
+
+	it("refuses a request target that isn't a URL", async () => {
+		const { redirectUri } = await start();
+		// fetch would tidy this up, so send it raw: "//" is a URL with an empty host.
+		const status = await new Promise((resolve, reject) => {
+			get({ host: "127.0.0.1", port: new URL(redirectUri).port, path: "//" }, (res) => {
+				res.resume();
+				resolve(res.statusCode);
+			}).on("error", reject);
+		});
+		expect(status).toBe(400);
 	});
 
 	it.each([
