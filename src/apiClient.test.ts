@@ -26,6 +26,9 @@ describe("apiRequest", () => {
 				if (req.url === "/api/streamdeck/ok") send(200, JSON.stringify({ ok: true, value: 1 }));
 				else if (req.url === "/api/streamdeck/refused-200") send(200, JSON.stringify({ ok: false, error: "nope" }));
 				else if (req.url === "/api/streamdeck/forbidden") send(403, JSON.stringify({ ok: false, error: "Key not approved for this guild" }));
+				else if (req.url === "/api/streamdeck/expired") send(401, JSON.stringify({ ok: false, error: "key_expired" }));
+				else if (req.url === "/api/streamdeck/no-permission") send(403, JSON.stringify({ ok: false, error: "missing_permission", permission: "sfx.play" }));
+				else if (req.url === "/api/streamdeck/unnamed-permission") send(403, JSON.stringify({ ok: false, error: "missing_permission" }));
 				else if (req.url === "/api/streamdeck/limited") send(429, "Too many requests", "text/plain");
 				else if (req.url === "/api/streamdeck/unauthorized") send(401, "Unauthorized", "text/plain");
 				else if (req.url === "/api/streamdeck/not-approved") send(403, JSON.stringify({ ok: false }));
@@ -53,6 +56,14 @@ describe("apiRequest", () => {
 	it("judges success by status, not the body's ok field (the bot only sends ok:false on non-2xx)", async () => {
 		expect(await apiRequest({ serverUrl: baseUrl, apiKey: "k" }, "/refused-200"))
 			.toEqual({ ok: true, data: { ok: false, error: "nope" } });
+	});
+
+	it.each([
+		["/expired", "This key has expired — log in again"],
+		["/no-permission", "This key lacks the sfx.play permission — log in again, or change it on the API Keys page"],
+		["/unnamed-permission", "This key lacks a permission it needs — log in again, or change it on the API Keys page"],
+	])("words the bot's error code from %s", async (path, message) => {
+		expect(await apiRequest({ serverUrl: baseUrl, apiKey: "k" }, path)).toMatchObject({ ok: false, error: message });
 	});
 
 	it("GETs when there is no body", async () => {
@@ -87,7 +98,7 @@ describe("apiRequest", () => {
 
 	it("reports missing settings without making a request", async () => {
 		expect(await apiRequest({ serverUrl: "", apiKey: "k" }, "/ok")).toMatchObject({ ok: false, status: null, error: "Server URL is not set or invalid" });
-		expect(await apiRequest({ serverUrl: baseUrl, apiKey: "" }, "/ok")).toMatchObject({ ok: false, status: null, error: "API key is not set" });
+		expect(await apiRequest({ serverUrl: baseUrl, apiKey: "" }, "/ok")).toMatchObject({ ok: false, status: null, error: "Not logged in — log in or enter an API key" });
 	});
 
 	it("gives up after the per-call timeout", async () => {

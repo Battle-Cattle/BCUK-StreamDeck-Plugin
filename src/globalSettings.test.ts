@@ -4,7 +4,7 @@ import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
 vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
 
 import streamDeck from "@elgato/streamdeck";
-import { initGlobalSettings, readGlobalSettings } from "./globalSettings";
+import { connectionFor, initGlobalSettings, readGlobalSettings, saveGlobalSettings } from "./globalSettings";
 
 describe("readGlobalSettings", () => {
 	it("reads a saved Server URL and API key", () => {
@@ -127,5 +127,15 @@ describe("initGlobalSettings's initial request", () => {
 		vi.mocked(sd.settings.getGlobalSettings).mockRejectedValueOnce(new Error("socket closed"));
 		api.initGlobalSettings();
 		await vi.waitFor(() => expect(sd.logger.error).toHaveBeenCalledWith(expect.stringContaining("socket closed")));
+	});
+});
+
+describe("connectionFor", () => {
+	it("withholds a login key from any server but its issuer, and passes other keys", async () => {
+		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "login", loginServerUrl: "https://a.example" });
+
+		expect(connectionFor("a.example/", "login").apiKey).toBe("login");
+		expect(connectionFor("https://b.example", "login").apiKey).toBe("");
+		expect(connectionFor("https://b.example", "pasted").apiKey).toBe("pasted");
 	});
 });

@@ -1,0 +1,73 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { type LoopbackCallback, startLoopbackCallback } from "./loopbackCallback";
+
+let callback: LoopbackCallback | undefined;
+afterEach(() => callback?.close());
+
+/** Starts a listener expecting the state `s1`. */
+async function start(signal = new AbortController().signal, timeoutMs = 5_000): Promise<LoopbackCallback> {
+	callback = await startLoopbackCallback("s1", signal, timeoutMs);
+	return callback;
+}
+
+describe("startLoopbackCallback", () => {
+	it("listens on 127.0.0.1 and hands over the code, then answers the browser", async () => {
+		const { redirectUri, redirect } = await start();
+		expect(redirectUri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+
+		const browser = fetch(`${redirectUri}?code=abc&state=s1`);
+		const received = await redirect;
+		expect(received.code).toBe("abc");
+		received.respond("All done.");
+
+		const response = await browser;
+		expect(response.status).toBe(200);
+		expect(await response.text()).toContain("All done.");
+	});
+
+	it("ignores a wrong state, another path or a bare callback, and keeps waiting", async () => {
+		const { redirectUri, redirect } = await start();
+		const base = redirectUri.replace("/callback", "");
+
+		for (const url of [`${redirectUri}?code=x&state=nope`, `${base}/other?code=x&state=s1`, `${redirectUri}?state=s1`]) {
+			expect((await fetch(url)).status).toBe(400);
+		}
+		const browser = fetch(`${redirectUri}?code=real&state=s1`);
+		const received = await redirect;
+		expect(received.code).toBe("real");
+		received.respond("ok");
+		await browser;
+	});
+
+	it.each([
+		["access_denied", "Login cancelled in the browser"],
+		["server_error", "The bot refused the login"],
+	])("fails on an %s redirect", async (error, message) => {
+		const { redirectUri, redirect } = await start();
+		const failed = redirect.then(() => "", (err: unknown) => String(err));
+		await (await fetch(`${redirectUri}?error=${error}&state=s1`)).text();
+		await expect(failed).resolves.toContain(message);
+	});
+
+	it("times out", async () => {
+		const { redirect } = await start(undefined, 10);
+		await expect(redirect).rejects.toThrow("Timed out");
+	});
+
+	it("stops waiting when aborted", async () => {
+		const controller = new AbortController();
+		const { redirect } = await start(controller.signal);
+		controller.abort();
+		await expect(redirect).rejects.toThrow("Login abandoned");
+	});
+
+	it("doesn't listen for a login already abandoned", async () => {
+		await expect(start(AbortSignal.abort())).rejects.toThrow();
+	});
+
+	it("stops listening once closed", async () => {
+		const { redirectUri, close } = await start();
+		close();
+		await expect(fetch(redirectUri)).rejects.toThrow();
+	});
+});

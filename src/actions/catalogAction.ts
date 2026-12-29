@@ -2,6 +2,7 @@ import type { JsonObject, JsonValue } from "../json";
 import streamDeck, { type SendToPluginEvent, SingletonAction } from "@elgato/streamdeck";
 import type { InspectorCatalog } from "../inspectorCatalog";
 import { asObject } from "../json";
+import { connectionFor } from "../globalSettings";
 
 /**
  * An action whose property inspector shows a dropdown filled from the bot (SFX commands, voice
@@ -42,6 +43,6 @@ export abstract class CatalogAction<TSettings extends JsonObject, TItem extends 
 			streamDeck.logger.warn(`Ignoring ${this.refreshEvent}: the message had no Server URL or API key.`);
 			return;
 		}
-		await this.catalog.refresh({ serverUrl, apiKey });
+		await this.catalog.refresh(connectionFor(serverUrl, apiKey));
 	}
 }

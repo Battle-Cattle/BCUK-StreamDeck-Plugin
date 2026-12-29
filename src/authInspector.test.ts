@@ -1,0 +1,222 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
+
+vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
+
+import streamDeck from "@elgato/streamdeck";
+import { handleAuthMessage, initAuthInspector } from "./authInspector";
+import { getConnection, getStoredSettings, initGlobalSettings, saveGlobalSettings } from "./globalSettings";
+import { startFakeBot } from "./test-utils/fakeBot";
+
+let bot: Awaited<ReturnType<typeof startFakeBot>>;
+
+/** Every state sent to the settings panel so far. */
+const states = () => vi.mocked(streamDeck.ui.sendToPropertyInspector).mock.calls.map((call) => call[0]);
+/** The latest state sent to the settings panel. */
+const lastState = () => states().at(-1);
+/** Sends a panel request with the saved connection, as the panel would. */
+const panel = (event: string, serverUrl = getStoredSettings().serverUrl) =>
+	handleAuthMessage({ event, serverUrl, apiKey: getStoredSettings().apiKey });
+
+beforeEach(async () => {
+	vi.clearAllMocks();
+	bot = await startFakeBot();
+	initGlobalSettings();
+	await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" });
+	// The bot answers the browser only after the exchange, so opening it mustn't wait for that.
+	vi.mocked(streamDeck.system.openUrl).mockImplementation((url) => {
+		void bot.browser(url);
+		return Promise.resolve();
+	});
+});
+afterEach(() => bot.close());
+
+describe("log in", () => {
+	it("saves the key with the server that issued it and says who is logged in", async () => {
+		await panel("logIn");
+
+		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "key-1", loginServerUrl: bot.url });
+		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
+		expect(states()).toEqual([
+			{ event: "authState", status: "loggingIn" },
+			{ event: "authState", status: "loggedIn", name: "Sam", justLoggedIn: true },
+		]);
+	});
+
+	it("leaves the old settings when cancelled in the browser", async () => {
+		bot.consent = "cancel";
+
+		await panel("logIn");
+
+		expect(getStoredSettings().apiKey).toBe("");
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "Login cancelled in the browser" });
+		expect(streamDeck.logger.warn).toHaveBeenCalledWith("Log in failed: Login cancelled in the browser");
+	});
+
+	it("revokes the login it replaces, but not a pasted key", async () => {
+		await panel("logIn");
+		await panel("logIn");
+
+		await vi.waitFor(() => expect([...bot.keys]).toEqual(["key-2"]));
+	});
+
+	it("never logs the key", async () => {
+		await panel("logIn");
+
+		const logged = Object.values(streamDeck.logger).flatMap((log) => vi.mocked(log as () => void).mock.calls);
+		expect(JSON.stringify(logged)).not.toContain("key-1");
+	});
+
+	it("restarts when pressed again while waiting for the browser", async () => {
+		// The first tab is closed without answering.
+		vi.mocked(streamDeck.system.openUrl).mockResolvedValueOnce().mockImplementation((url) => {
+			void bot.browser(url);
+			return Promise.resolve();
+		});
+		const first = panel("logIn");
+		await vi.waitFor(() => expect(streamDeck.system.openUrl).toHaveBeenCalledOnce());
+		await panel("getAuthState");
+		expect(lastState()).toEqual({ event: "authState", status: "loggingIn" });
+
+		await panel("logIn");
+		await first;
+
+		expect(getStoredSettings().apiKey).toBe("key-1");
+		expect(states().filter((state) => JSON.stringify(state).includes("loggedOut"))).toEqual([]);
+	});
+
+	it("revokes a key that arrives after Log out abandoned the login", async () => {
+		const realFetch = fetch;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		// Hold the token exchange's reply until Log out has been handled.
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			const response = await realFetch(input, init);
+			if (String(input).endsWith("/oauth/token")) await held;
+			return response;
+		});
+		const attempt = panel("logIn");
+		await vi.waitFor(() => expect(bot.keys.size).toBe(1));
+
+		await panel("logOut");
+		release();
+		await attempt;
+
+		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
+		expect(getStoredSettings().apiKey).toBe("");
+		spy.mockRestore();
+	});
+
+	it("asks for a Server URL first", async () => {
+		await panel("logIn", "  ");
+
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "Enter the Server URL first." });
+		expect(streamDeck.system.openUrl).not.toHaveBeenCalled();
+	});
+});
+
+describe("a login key and another server", () => {
+	it("is withheld until the Server URL is the issuer's again", async () => {
+		await saveGlobalSettings({ serverUrl: "https://other.example", apiKey: "k", loginServerUrl: bot.url });
+
+		expect(getConnection()).toEqual({ serverUrl: "https://other.example", apiKey: "" });
+		await panel("getAuthState");
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut" });
+		expect(bot.requests).toEqual([]);
+
+		await saveGlobalSettings({ serverUrl: `${bot.url}/`, apiKey: "k", loginServerUrl: bot.url });
+		expect(getConnection().apiKey).toBe("k");
+	});
+});
+
+describe("log out", () => {
+	beforeEach(async () => {
+		bot.keys.add("k");
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "k", loginServerUrl: bot.url });
+	});
+
+	it("revokes the key and clears it", async () => {
+		await panel("logOut");
+
+		expect(bot.keys.size).toBe(0);
+		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "" });
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut" });
+	});
+
+	it("clears it even when the bot can't be reached, and says it may still be listed", async () => {
+		bot.close();
+
+		await panel("logOut");
+
+		expect(getStoredSettings().apiKey).toBe("");
+		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("API Keys page") });
+	});
+
+	it("leaves a pasted key alone", async () => {
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "k" });
+
+		await panel("logOut");
+
+		expect(bot.keys.has("k")).toBe(true);
+		expect(getStoredSettings().apiKey).toBe("k");
+	});
+});
+
+describe("login state", () => {
+	it.each([
+		["loggedIn", true],
+		["apiKey", false],
+	] as const)("reports %s for a working key", async (status, fromLogin) => {
+		bot.keys.add("k");
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "k", loginServerUrl: fromLogin ? bot.url : undefined });
+
+		await panel("getAuthState");
+
+		expect(lastState()).toEqual({ event: "authState", status, name: "Sam" });
+	});
+
+	it("is logged out, with the reason, for a key the bot refuses", async () => {
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "gone", loginServerUrl: bot.url });
+
+		await panel("getAuthState");
+
+		expect(lastState()).toEqual({
+			event: "authState",
+			status: "loggedOut",
+			message: "The bot no longer accepts this key. Log in again.",
+		});
+	});
+
+	it("keeps the login when the bot can't be reached", async () => {
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "k", loginServerUrl: bot.url });
+		bot.close();
+
+		await panel("getAuthState");
+
+		expect(lastState()).toMatchObject({ status: "loggedIn", message: expect.stringContaining("Couldn't check") });
+	});
+});
+
+describe("initAuthInspector", () => {
+	it("answers the panel's login messages and ignores the actions' own", async () => {
+		initAuthInspector();
+		const listener = vi.mocked(streamDeck.ui.onSendToPlugin).mock.calls[0]![0] as (ev: { payload: unknown }) => void;
+
+		listener({ payload: { event: "refreshCommands" } });
+		listener({ payload: { event: "getAuthState" } });
+
+		await vi.waitFor(() => expect(states()).toEqual([{ event: "authState", status: "loggedOut" }]));
+	});
+
+	it("logs a request that fails", async () => {
+		initAuthInspector();
+		const listener = vi.mocked(streamDeck.ui.onSendToPlugin).mock.calls[0]![0] as (ev: { payload: unknown }) => void;
+		vi.mocked(streamDeck.ui.sendToPropertyInspector).mockRejectedValueOnce(new Error("closed"));
+
+		listener({ payload: { event: "getAuthState" } });
+
+		await vi.waitFor(() => expect(streamDeck.logger.error).toHaveBeenCalledWith("Login request failed: Error: closed"));
+	});
+});

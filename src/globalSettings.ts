@@ -1,12 +1,17 @@
 import type { JsonObject, JsonValue } from "./json";
 import streamDeck from "@elgato/streamdeck";
-import { type Connection, warnIfInsecure } from "./serverUrl";
+import { type Connection, normalizeServerUrl, warnIfInsecure } from "./serverUrl";
 
 /** Plugin-wide settings shared by every action, edited from any action's property inspector. */
 export interface GlobalSettings extends JsonObject {
 	[key: string]: JsonValue;
 	serverUrl: string;
 	apiKey: string;
+	/**
+	 * Set when `apiKey` came from **Log in**: the normalised Server URL that issued it, the only one
+	 * it is ever sent to. Absent for a pasted key.
+	 */
+	loginServerUrl?: string;
 }
 
 let globalSettings: GlobalSettings = { serverUrl: "", apiKey: "" };
@@ -76,20 +81,58 @@ export function onGlobalSettingsChanged(listener: () => void): void {
 
 /**
  * The current connection details from the global settings.
- * @returns The saved Server URL and API key (empty strings until they're set or received).
+ * @returns The saved Server URL and API key (empty strings until they're set or received, and an
+ *   empty key while the Server URL isn't the one a login key was issued by).
  */
 export function getConnection(): Connection {
-	return { serverUrl: globalSettings.serverUrl, apiKey: globalSettings.apiKey };
+	return connectionFor(globalSettings.serverUrl, globalSettings.apiKey);
+}
+
+/**
+ * The connection for a Server URL and key, which may come from an inspector's form rather than the
+ * saved settings. A login key is withheld from any server but the one that issued it.
+ * @param serverUrl The Server URL to call.
+ * @param apiKey The key that would be sent.
+ * @returns The connection, with an empty key when `apiKey` is a login key for another server.
+ */
+export function connectionFor(serverUrl: string, apiKey: string): Connection {
+	const { loginServerUrl } = globalSettings;
+	const withheld = loginServerUrl !== undefined
+		&& apiKey === globalSettings.apiKey
+		&& normalizeServerUrl(serverUrl) !== loginServerUrl;
+	return { serverUrl, apiKey: withheld ? "" : apiKey };
+}
+
+/**
+ * The saved settings as they are, including a login key that {@link getConnection} withholds.
+ * @returns A copy of the cached global settings.
+ */
+export function getStoredSettings(): GlobalSettings {
+	return { ...globalSettings };
+}
+
+/**
+ * Saves new global settings from the plugin. Stream Deck doesn't echo the plugin's own save back to
+ * it, so the cached copy and the listeners are updated here.
+ * @param settings The complete settings (they replace what's stored).
+ * @returns Resolves once Stream Deck has been sent them.
+ */
+export async function saveGlobalSettings(settings: GlobalSettings): Promise<void> {
+	applyGlobalSettings(settings);
+	await streamDeck.settings.setGlobalSettings(settings);
 }
 
 /**
  * Reads raw global settings, ignoring fields of the wrong type.
  * @param raw Settings as stored by Stream Deck.
- * @returns The trimmed Server URL and the API key, each empty if unset.
+ * @returns The trimmed Server URL and the API key, each empty if unset, and `loginServerUrl` when
+ *   the key came from a login.
  */
 export function readGlobalSettings(raw: JsonObject): GlobalSettings {
-	return {
+	const settings: GlobalSettings = {
 		serverUrl: typeof raw.serverUrl === "string" ? raw.serverUrl.trim() : "",
 		apiKey: typeof raw.apiKey === "string" ? raw.apiKey : "",
 	};
+	if (typeof raw.loginServerUrl === "string" && raw.loginServerUrl) settings.loginServerUrl = raw.loginServerUrl;
+	return settings;
 }
