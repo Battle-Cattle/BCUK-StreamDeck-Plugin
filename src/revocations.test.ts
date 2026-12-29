@@ -1,0 +1,98 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
+
+vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
+vi.mock("./appLogin", () => ({ revokeKey: vi.fn() }));
+
+type Revoke = ReturnType<typeof vi.mocked<typeof import("./appLogin").revokeKey>>;
+
+/** Fresh copies of the modules, so no key, timer or failure carries over. */
+async function fresh(stored: Record<string, unknown> = {}, bot: (revoke: Revoke) => void = () => {}) {
+	vi.resetModules();
+	const { default: sd } = await import("@elgato/streamdeck");
+	const { revokeKey } = await import("./appLogin");
+	bot(vi.mocked(revokeKey));
+	const settings = await import("./globalSettings");
+	const revocations = await import("./revocations");
+	vi.mocked(sd.settings.getGlobalSettings).mockResolvedValueOnce(stored as never);
+	revocations.initRevocations();
+	settings.initGlobalSettings();
+	await settings.whenGlobalSettingsLoaded();
+	return { sd, settings, revocations, revoke: vi.mocked(revokeKey) };
+}
+
+const entry = { serverUrl: "https://a.example", apiKey: "secret" };
+
+beforeEach(() => {
+	vi.useFakeTimers();
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.resetAllMocks();
+});
+
+describe("revocations", () => {
+	it("retries a stored key from an earlier run until the bot confirms, then forgets it", async () => {
+		const { sd, settings, revocations, revoke } = await fresh({ pendingRevocations: [entry] }, (mock) => {
+			mock.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(revocations.hasUnconfirmedRevocations()).toBe(true);
+		expect(revoke).toHaveBeenLastCalledWith(entry.serverUrl, entry.apiKey);
+
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(revoke).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(30_000);
+
+		expect(revoke).toHaveBeenCalledTimes(3);
+		expect(settings.getPendingRevocations()).toEqual([]);
+		expect(revocations.hasUnconfirmedRevocations()).toBe(false);
+		expect(sd.settings.setGlobalSettings).toHaveBeenLastCalledWith({ serverUrl: "", apiKey: "" });
+		const logged = JSON.stringify(vi.mocked(sd.logger.warn).mock.calls);
+		expect(logged).not.toContain("secret");
+		expect(logged).not.toContain("a.example");
+	});
+
+	it("keeps asking at the longest delay", async () => {
+		const { revocations, revoke } = await fresh();
+		revoke.mockResolvedValue(false);
+		await revocations.discardKey(entry.serverUrl, entry.apiKey);
+
+		await vi.advanceTimersByTimeAsync(5_000 + 30_000 + 120_000 + 600_000 + 1_800_000 * 2);
+
+		expect(revoke).toHaveBeenCalledTimes(7);
+	});
+
+	it("joins an attempt already out", async () => {
+		const { revocations, revoke } = await fresh({ pendingRevocations: [entry] }, (mock) => {
+			mock.mockReturnValue(new Promise(() => {}));
+		});
+
+		expect(revocations.revokeNow(entry.apiKey)).toBe(revocations.revokeNow(entry.apiKey));
+		expect(revoke).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a key that's back in use alone", async () => {
+		const { settings, revocations, revoke } = await fresh();
+		revoke.mockResolvedValue(false);
+		await revocations.discardKey(entry.serverUrl, entry.apiKey);
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: entry.apiKey, loginServerUrl: entry.serverUrl });
+
+		await vi.advanceTimersByTimeAsync(5_000);
+
+		expect(revoke).toHaveBeenCalledTimes(1);
+		await expect(revocations.revokeNow(entry.apiKey)).resolves.toBe(true);
+	});
+
+	it("writes again when Stream Deck won't store the list", async () => {
+		const { sd, revocations, revoke } = await fresh();
+		revoke.mockResolvedValue(true);
+		vi.mocked(sd.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no")).mockResolvedValueOnce()
+			.mockRejectedValueOnce(new Error("no"));
+
+		await expect(revocations.discardKey(entry.serverUrl, entry.apiKey)).resolves.toBe(true);
+
+		// The add, its retry, the removal and its retry.
+		expect(sd.settings.setGlobalSettings).toHaveBeenCalledTimes(4);
+	});
+});

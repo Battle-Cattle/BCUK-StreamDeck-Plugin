@@ -4,7 +4,17 @@ import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
 vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
 
 import streamDeck from "@elgato/streamdeck";
-import { connectionFor, getStoredSettings, initGlobalSettings, readGlobalSettings, saveGlobalSettings } from "./globalSettings";
+import {
+	addPendingRevocation,
+	connectionFor,
+	getPendingRevocations,
+	getStoredSettings,
+	initGlobalSettings,
+	persistSettings,
+	readGlobalSettings,
+	removePendingRevocation,
+	saveGlobalSettings,
+} from "./globalSettings";
 
 describe("readGlobalSettings", () => {
 	it("reads a saved Server URL and API key", () => {
@@ -144,71 +154,72 @@ describe("connectionFor", () => {
 		await saveGlobalSettings({ serverUrl: "https://b.example", apiKey: "second", loginServerUrl: "https://b.example" });
 
 		expect(connectionFor("https://b.example", "first").apiKey).toBe("");
+		// While it waits to be revoked it goes nowhere, its own server included.
+		expect(connectionFor("https://a.example", "first").apiKey).toBe("");
+		await removePendingRevocation("first");
+		expect(connectionFor("https://b.example", "first").apiKey).toBe("");
 		expect(connectionFor("https://a.example", "first").apiKey).toBe("first");
 	});
 });
 
-describe("a panel save made from an outdated copy", () => {
-	/** Starts tracking and returns what Stream Deck calls when a panel saves. */
-	const panelSaves = () => {
-		initGlobalSettings();
-		const call = vi.mocked(streamDeck.settings.onDidReceiveGlobalSettings).mock.calls.at(-1);
-		if (!call) throw new Error("No listener registered");
-		const listener = call[0] as (ev: { settings: Record<string, unknown> }) => void;
-		return (settings: Record<string, unknown>) => listener({ settings });
+describe("pending revocations", () => {
+	const login = { serverUrl: "https://a.example", apiKey: "one", loginServerUrl: "https://a.example" };
+	const clear = async () => {
+		await saveGlobalSettings({ serverUrl: "", apiKey: "" });
+		for (const { apiKey } of getPendingRevocations()) await removePendingRevocation(apiKey);
 	};
-	const loggedIn = { serverUrl: "https://a.example", apiKey: "new-login", loginServerUrl: "https://a.example" };
 
-	it.each([
-		["no key, from before the first login", { apiKey: "" }],
-		["a pasted key that login replaced", { apiKey: "pasted" }],
-		["the login key that was replaced", { apiKey: "old-login", loginServerUrl: "https://a.example", keyRevision: 1 }],
-	])("keeps the login and takes the Server URL when it carries %s", async (_what, outdated) => {
-		const save = panelSaves();
-		await saveGlobalSettings({ ...loggedIn, apiKey: "old-login" });
-		await saveGlobalSettings(loggedIn);
-		const { keyRevision } = getStoredSettings();
+	it("keeps a replaced login key in the same write that replaces it", async () => {
+		await clear();
+		await saveGlobalSettings(login);
+		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "pasted" });
 
-		save({ ...outdated, serverUrl: "https://b.example" });
-
-		expect(getStoredSettings()).toEqual({ ...loggedIn, serverUrl: "https://b.example", keyRevision });
-		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
+		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+			apiKey: "pasted",
+			pendingRevocations: [{ serverUrl: "https://a.example", apiKey: "one" }],
+		}));
 	});
 
-	it("doesn't bring a logged-out key back", async () => {
-		const save = panelSaves();
-		await saveGlobalSettings(loggedIn);
-		const before = getStoredSettings();
-		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "" });
+	it("doesn't keep a replaced pasted key, or drop entries a caller's old copy lacks", async () => {
+		await clear();
+		await addPendingRevocation({ serverUrl: "https://a.example", apiKey: "unused" });
+		await saveGlobalSettings({ serverUrl: "", apiKey: "pasted" });
+		await saveGlobalSettings({ serverUrl: "", apiKey: "other" });
 
-		save(before);
-
-		expect(getStoredSettings().apiKey).toBe("");
+		expect(getPendingRevocations()).toEqual([{ serverUrl: "https://a.example", apiKey: "unused" }]);
 	});
 
-	it("takes a key pasted into an up-to-date panel", async () => {
-		const save = panelSaves();
-		await saveGlobalSettings(loggedIn);
-		const { keyRevision } = getStoredSettings();
+	it("never lists the key in use", async () => {
+		await clear();
+		await saveGlobalSettings(login);
+		await saveGlobalSettings({ serverUrl: "", apiKey: "" });
+		await saveGlobalSettings(login);
 
-		save({ serverUrl: "https://a.example", apiKey: "pasted", keyRevision });
-
-		expect(getStoredSettings()).toEqual({ serverUrl: "https://a.example", apiKey: "pasted", keyRevision });
+		expect(getStoredSettings()).not.toHaveProperty("pendingRevocations");
 	});
 
+	it("is read back, dropping malformed entries", () => {
+		const entry = { serverUrl: "https://a.example", apiKey: "k" };
+
+		expect(readGlobalSettings({ pendingRevocations: [entry, { apiKey: "k" }, { ...entry, apiKey: "" }, 5, null] }))
+			.toEqual({ serverUrl: "", apiKey: "", pendingRevocations: [entry] });
+		expect(readGlobalSettings({ pendingRevocations: "no" })).toEqual({ serverUrl: "", apiKey: "" });
+	});
+});
+
+describe("persistSettings", () => {
 	it.each([
 		["until one succeeds", 1, 2],
 		["a limited number of times", 5, 3],
-	])("retries a correction Stream Deck rejects %s", async (_what, failures, writes) => {
-		const save = panelSaves();
-		await saveGlobalSettings(loggedIn);
+	])("retries a write Stream Deck rejects %s", async (_what, failures, writes) => {
+		initGlobalSettings();
 		const write = vi.mocked(streamDeck.settings.setGlobalSettings);
 		write.mockClear();
 		for (let i = 0; i < failures; i++) write.mockRejectedValueOnce(new Error("no"));
 		vi.useFakeTimers();
 		let made: number;
 		try {
-			save({ serverUrl: "https://a.example", apiKey: "" });
+			await persistSettings();
 			await vi.advanceTimersByTimeAsync(60_000);
 			made = write.mock.calls.length;
 		} finally {
@@ -217,6 +228,6 @@ describe("a panel save made from an outdated copy", () => {
 		}
 
 		expect(made).toBe(writes);
-		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("restore the login"));
+		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("save the settings"));
 	});
 });

@@ -3,6 +3,7 @@ import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
 
 vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
 vi.mock("./globalSettings", () => ({ initGlobalSettings: vi.fn(), onGlobalSettingsChanged: vi.fn() }));
+vi.mock("./revocations", () => ({ initRevocations: vi.fn(), hasUnconfirmedRevocations: vi.fn() }));
 vi.mock("./actions/play-sfx", () => ({ PlaySfxAction: class {} }));
 vi.mock("./actions/join-voice", () => ({ JoinVoiceAction: class {} }));
 vi.mock("./actions/leave-voice", () => ({ LeaveVoiceAction: class {} }));

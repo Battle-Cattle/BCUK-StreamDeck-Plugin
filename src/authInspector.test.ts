@@ -9,7 +9,15 @@ vi.mock("./globalSettings", async (importOriginal) => {
 
 import streamDeck from "@elgato/streamdeck";
 import { handleAuthMessage, initAuthInspector } from "./authInspector";
-import { getConnection, getStoredSettings, hasGlobalSettings, initGlobalSettings, saveGlobalSettings } from "./globalSettings";
+import {
+	getConnection,
+	getPendingRevocations,
+	getStoredSettings,
+	hasGlobalSettings,
+	initGlobalSettings,
+	removePendingRevocation,
+	saveGlobalSettings,
+} from "./globalSettings";
 import { startFakeBot } from "./test-utils/fakeBot";
 
 let bot: Awaited<ReturnType<typeof startFakeBot>>;
@@ -33,6 +41,9 @@ beforeEach(async () => {
 	bot = await startFakeBot();
 	initGlobalSettings();
 	await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" });
+	// The fake bots reuse key names, so nothing may be left over from an earlier test.
+	for (const { apiKey } of getPendingRevocations()) await removePendingRevocation(apiKey);
+	vi.mocked(streamDeck.settings.setGlobalSettings).mockClear();
 	// The bot answers the browser only after the exchange, so opening it mustn't wait for that.
 	vi.mocked(streamDeck.system.openUrl).mockImplementation((url) => {
 		void bot.browser(url);
@@ -151,7 +162,7 @@ describe("log in", () => {
 
 		await panel("logIn");
 
-		expect(lastState()).toMatchObject({ status: "loggedIn", message: expect.stringContaining("previous key") });
+		expect(lastState()).toMatchObject({ status: "loggedIn", message: expect.stringContaining("previous login key") });
 	});
 
 	it("revokes the key and keeps the old settings when Stream Deck can't save it", async () => {
@@ -159,9 +170,10 @@ describe("log in", () => {
 
 		await panel("logIn");
 
-		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "", keyRevision: expect.any(Number) });
+		expect(getStoredSettings()).toMatchObject({ serverUrl: bot.url, apiKey: "" });
 		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "not saved", settingsChanged: true });
 		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
+		await vi.waitFor(() => expect(getPendingRevocations()).toEqual([]));
 	});
 
 	it("doesn't bring the old settings back when a save fails after Log out", async () => {
@@ -345,6 +357,9 @@ describe("log out", () => {
 		expect(bot.keys.size).toBe(0);
 		expect(getStoredSettings().apiKey).toBe("");
 		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("clear the login"));
+		// The clear is written again, and the panel is told it wasn't stored the first time.
+		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
+		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("didn't save it") });
 	});
 
 	it("keeps the login, to try again, when it can neither store the clear nor reach the bot", async () => {
@@ -354,6 +369,7 @@ describe("log out", () => {
 		await panel("logOut");
 
 		expect(getStoredSettings()).toMatchObject({ apiKey: "k", loginServerUrl: bot.url });
+		expect(getPendingRevocations()).toEqual([]);
 		expect(lastState()).toMatchObject({ settingsChanged: true, message: expect.stringContaining("Couldn't log out") });
 	});
 
@@ -422,13 +438,12 @@ describe("log out", () => {
 				fail = () => reject(new Error("offline"));
 			}),
 		);
-		const panelSaves = vi.mocked(streamDeck.settings.onDidReceiveGlobalSettings).mock.calls.at(-1)?.[0];
 		try {
 			const attempt = panel("logOut");
 			await vi.waitFor(() => expect(spy).toHaveBeenCalled());
-			const { keyRevision } = getStoredSettings();
 			for (const apiKey of ["pasted", ""]) {
-				panelSaves?.({ settings: { serverUrl: bot.url, apiKey, keyRevision } } as never);
+				const { keyRevision } = getStoredSettings();
+				await handleAuthMessage({ event: "saveConnection", serverUrl: bot.url, apiKey, keyRevision });
 			}
 			fail();
 			await attempt;
@@ -461,7 +476,10 @@ describe("log out", () => {
 
 		await panel("logOut");
 
-		expect(getStoredSettings().apiKey).toBe("");
+		expect(getStoredSettings()).toMatchObject({ apiKey: "", pendingRevocations: [{ serverUrl: bot.url, apiKey: "k" }] });
+		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("API Keys page") });
+		// The notice outlives the panel: a later look still shows it.
+		await panel("getAuthState");
 		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("API Keys page") });
 	});
 
@@ -514,7 +532,7 @@ describe("log out", () => {
 			await leaving;
 
 			expect(getStoredSettings().apiKey).toBe("");
-			expect(lastState()).toMatchObject({ status: "loggingIn", message: expect.stringContaining("may still be listed") });
+			expect(lastState()).toMatchObject({ status: "loggingIn", message: expect.stringContaining("couldn't be revoked yet") });
 			await panel("logOut");
 			await attempt;
 		} finally {
@@ -582,8 +600,89 @@ describe("unread settings", () => {
 	});
 });
 
+describe("a settings panel's save", () => {
+	const loggedIn = () => ({ serverUrl: bot.url, apiKey: "new-login", loginServerUrl: bot.url });
+	/** Sends a panel's save and returns what it's told. */
+	const save = async (fields: Record<string, unknown>) => {
+		await handleAuthMessage({ event: "saveConnection", ...fields });
+		return lastState();
+	};
+	beforeEach(() => {
+		bot.keys.add("old-login").add("new-login");
+	});
+
+	it.each([
+		["no key, from before the first login", { apiKey: "" }],
+		["a pasted key that login replaced", { apiKey: "pasted" }],
+		["the login key that was replaced", { apiKey: "old-login", keyRevision: 1 }],
+	])("keeps the login and takes the Server URL from an outdated panel with %s", async (_what, outdated) => {
+		await saveGlobalSettings({ ...loggedIn(), apiKey: "old-login" });
+		await saveGlobalSettings(loggedIn());
+		const { keyRevision } = getStoredSettings();
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockClear();
+
+		const reply = await save({ ...outdated, serverUrl: " https://b.example " });
+
+		expect(reply).toEqual({ event: "settingsSaved", stale: true });
+		expect(getStoredSettings()).toMatchObject({ ...loggedIn(), serverUrl: "https://b.example", keyRevision });
+		// Nothing out of date is ever written, so a restart can't load it.
+		for (const [written] of vi.mocked(streamDeck.settings.setGlobalSettings).mock.calls) {
+			expect(written).toMatchObject({ apiKey: "new-login" });
+		}
+	});
+
+	it("doesn't bring a logged-out key back", async () => {
+		await saveGlobalSettings(loggedIn());
+		const { serverUrl, apiKey, keyRevision } = getStoredSettings();
+		await panel("logOut");
+
+		await save({ serverUrl, apiKey, keyRevision });
+
+		expect(getStoredSettings().apiKey).toBe("");
+	});
+
+	it("takes a key pasted into an up-to-date panel, and revokes the login it replaced", async () => {
+		await saveGlobalSettings(loggedIn());
+		const { keyRevision = 0 } = getStoredSettings();
+
+		const reply = await save({ serverUrl: bot.url, apiKey: "pasted", keyRevision });
+
+		expect(reply).toEqual({ event: "settingsSaved", keyRevision: keyRevision + 1 });
+		await vi.waitFor(() => expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "pasted", keyRevision: keyRevision + 1 }));
+		expect(bot.keys.has("new-login")).toBe(false);
+	});
+
+	it("keeps a login a login when only the Server URL changes", async () => {
+		await saveGlobalSettings(loggedIn());
+		const { keyRevision } = getStoredSettings();
+
+		await save({ serverUrl: "https://b.example", apiKey: "new-login", keyRevision });
+
+		expect(getStoredSettings()).toEqual({ ...loggedIn(), serverUrl: "https://b.example", keyRevision });
+		expect(bot.requests).toEqual([]);
+	});
+
+	it("writes a save Stream Deck rejected again", async () => {
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+		const { keyRevision } = getStoredSettings();
+
+		await save({ serverUrl: "https://b.example", apiKey: "", keyRevision });
+
+		expect(streamDeck.settings.setGlobalSettings).toHaveBeenCalledTimes(2);
+		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
+	});
+
+	it("saves nothing while the settings are unread", async () => {
+		vi.mocked(hasGlobalSettings).mockReturnValueOnce(false);
+
+		await save({ serverUrl: "https://b.example", apiKey: "x" });
+
+		expect(streamDeck.settings.setGlobalSettings).not.toHaveBeenCalled();
+	});
+});
+
 describe("initAuthInspector", () => {
-	it("answers the panel's login messages and ignores the actions' own", async () => {
+	it("answers the panel's messages and ignores the actions' own", async () => {
 		initAuthInspector();
 		const listener = panelListener();
 
@@ -593,29 +692,6 @@ describe("initAuthInspector", () => {
 		await vi.waitFor(() => expect(states()).toEqual([{ event: "authState", status: "loggedOut" }]));
 	});
 
-	it("revokes a login key once a different key is pasted over it", async () => {
-		initAuthInspector();
-		bot.keys.add("login");
-		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "login", loginServerUrl: bot.url });
-		// Clearing the key, as Log out does after revoking it itself, is left alone.
-		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" });
-		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "login", loginServerUrl: bot.url });
-		expect(bot.requests).toEqual([]);
-
-		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "pasted" });
-
-		await vi.waitFor(() => expect(bot.keys.has("login")).toBe(false));
-	});
-
-	it("logs a replaced login key it couldn't revoke", async () => {
-		initAuthInspector();
-		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "login", loginServerUrl: "http://127.0.0.1:1" });
-
-		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "pasted" });
-
-		await vi.waitFor(() => expect(streamDeck.logger.warn).toHaveBeenCalledWith(expect.stringContaining("pasted key replaced")));
-	});
-
 	it("logs a request that fails", async () => {
 		initAuthInspector();
 		const listener = panelListener();
@@ -623,6 +699,6 @@ describe("initAuthInspector", () => {
 
 		listener({ payload: { event: "getAuthState" } });
 
-		await vi.waitFor(() => expect(streamDeck.logger.error).toHaveBeenCalledWith("Login request failed: Error: closed"));
+		await vi.waitFor(() => expect(streamDeck.logger.error).toHaveBeenCalledWith("Panel request failed: Error: closed"));
 	});
 });

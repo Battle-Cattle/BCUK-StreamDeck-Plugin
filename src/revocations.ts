@@ -1,0 +1,87 @@
+import streamDeck from "@elgato/streamdeck";
+import { revokeKey } from "./appLogin";
+import {
+	addPendingRevocation,
+	getPendingRevocations,
+	onGlobalSettingsChanged,
+	persistSettings,
+	removePendingRevocation,
+} from "./globalSettings";
+
+// How long to wait after each failed attempt; the last delay repeats until the bot answers.
+const RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000, 1_800_000] as const;
+
+// Per key: the request now out, the failures so far and the timer for the next attempt.
+const inFlight = new Map<string, Promise<boolean>>();
+const failures = new Map<string, number>();
+const timers = new Map<string, NodeJS.Timeout>();
+
+/**
+ * Asks the bot once to revoke a pending key, then forgets it or schedules another try.
+ * @param serverUrl The bot that issued the key.
+ * @param apiKey The key to revoke.
+ * @returns True once the key no longer works.
+ */
+async function attempt(serverUrl: string, apiKey: string): Promise<boolean> {
+	const revoked = await revokeKey(serverUrl, apiKey);
+	if (revoked) {
+		failures.delete(apiKey);
+		// If this write fails the key stays stored, and the next start confirms it again.
+		await removePendingRevocation(apiKey).catch(() => void persistSettings());
+		return true;
+	}
+	const count = (failures.get(apiKey) ?? 0) + 1;
+	failures.set(apiKey, count);
+	streamDeck.logger.warn("Couldn't revoke a previous login key; it will be tried again.");
+	const delay = RETRY_DELAYS_MS[Math.min(count, RETRY_DELAYS_MS.length) - 1];
+	timers.set(apiKey, setTimeout(() => void revokeNow(apiKey), delay));
+	return false;
+}
+
+/**
+ * Revokes a key now if it's pending, joining any attempt already out.
+ * @param apiKey The key to revoke.
+ * @returns True if the key no longer works or isn't one to revoke, false if the bot couldn't confirm it.
+ */
+export function revokeNow(apiKey: string): Promise<boolean> {
+	const running = inFlight.get(apiKey);
+	if (running) return running;
+	const entry = getPendingRevocations().find((pending) => pending.apiKey === apiKey);
+	if (!entry) return Promise.resolve(true);
+	clearTimeout(timers.get(apiKey));
+	const started = attempt(entry.serverUrl, apiKey).finally(() => inFlight.delete(apiKey));
+	inFlight.set(apiKey, started);
+	return started;
+}
+
+/**
+ * Revokes a login key that isn't going to be used, keeping it until the bot confirms.
+ * @param serverUrl The bot that issued the key.
+ * @param apiKey The unused key.
+ * @returns True once the key no longer works, false if it's left to be retried.
+ */
+export async function discardKey(serverUrl: string, apiKey: string): Promise<boolean> {
+	await addPendingRevocation({ serverUrl, apiKey }).catch(() => void persistSettings());
+	return revokeNow(apiKey);
+}
+
+/**
+ * Whether the bot has failed to confirm any revocation still pending.
+ * @returns True while a previous key may still work.
+ */
+export function hasUnconfirmedRevocations(): boolean {
+	return getPendingRevocations().some((pending) => failures.has(pending.apiKey));
+}
+
+/**
+ * Retries the revocations left from earlier runs once the settings arrive. Call once, before
+ * `streamDeck.connect()`.
+ */
+export function initRevocations(): void {
+	let resumed = false;
+	onGlobalSettingsChanged(() => {
+		if (resumed) return;
+		resumed = true;
+		for (const { apiKey } of getPendingRevocations()) void revokeNow(apiKey);
+	});
+}

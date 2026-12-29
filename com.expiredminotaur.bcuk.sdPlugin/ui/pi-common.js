@@ -91,11 +91,25 @@ function handleAuthState(state) {
 }
 
 /**
+ * Takes the plugin's answer to a save: the new key revision, or, for a save made from an
+ * out-of-date copy, a request for the settings as they are now.
+ * @param {{stale?: boolean, keyRevision?: number}} reply The plugin's settingsSaved message.
+ */
+function handleSettingsSaved(reply) {
+	if (reply.stale) send("getGlobalSettings");
+	else globals.keyRevision = reply.keyRevision;
+}
+
+/**
  * Passes a plugin message to the catalog set up by {@link setupCatalogPage} and to the page's own
  * onPluginMessage hook, whichever the page has.
  * @param {object} payload The plugin's message.
  */
 function handlePluginMessage(payload) {
+	if (payload.event === "settingsSaved") {
+		handleSettingsSaved(payload);
+		return;
+	}
 	if (payload.event === "authState") {
 		handleAuthState(payload);
 		return;
@@ -223,8 +237,8 @@ function applyGlobalSettings(s) {
 }
 
 /**
- * Reads raw global settings, ignoring fields of the wrong type. Must match the plugin's
- * readGlobalSettings (src/globalSettings.ts): src/piCommon.test.ts runs the same cases against both.
+ * Reads the connection fields of raw global settings, ignoring fields of the wrong type. Must match
+ * the plugin's readGlobalSettings (src/globalSettings.ts): src/piCommon.test.ts runs the same cases against both.
  * @param {object} raw Settings as stored by Stream Deck.
  * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The trimmed Server URL
  *   and the API key, each empty if unset, and `loginServerUrl` when the key came from a login.
@@ -240,8 +254,8 @@ function readGlobalSettings(raw) {
 }
 
 /**
- * Saves the form's connection fields as the plugin-wide settings (setGlobalSettings replaces the
- * whole object, so every field is sent). An empty key field keeps a login key, which the field
+ * Asks the plugin to save the form's connection fields as the plugin-wide settings. The page never
+ * writes them itself, so an out-of-date copy can't be stored. An empty key field keeps a login key, which the field
  * never shows; typing a key replaces it. Nothing is sent for an unedited form: this page's copy
  * may not have caught up with a key the plugin has just saved.
  * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The saved settings.
@@ -255,7 +269,7 @@ function saveGlobal() {
 	if (keyRevision !== undefined) next.keyRevision = keyRevision;
 	const edited = next.serverUrl !== globals.serverUrl || next.apiKey !== globals.apiKey;
 	globals = next;
-	if (edited) send("setGlobalSettings", globals);
+	if (edited) sendToPlugin({ event: "saveConnection", serverUrl, apiKey: next.apiKey, keyRevision });
 	updateUrlWarning();
 	return globals;
 }

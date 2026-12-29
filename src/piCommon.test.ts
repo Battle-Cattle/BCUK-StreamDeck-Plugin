@@ -212,7 +212,7 @@ describe("setupCatalogPage", () => {
 
 		expect(el("refreshBtn").disabled).toBe(true);
 		expect(el("status").textContent).toBe("Fetching commands…");
-		expect(sent.map((m) => m.event)).toEqual(["setGlobalSettings", "sendToPlugin"]);
+		expect(sent.map((m) => (m.payload as { event: string }).event)).toEqual(["saveConnection", "refreshCommands"]);
 		expect({ ...sent[1]?.payload as object }).toEqual({ event: "refreshCommands", serverUrl: "https://bot.example", apiKey: "k" });
 	});
 });
@@ -526,6 +526,41 @@ describe("connection section", () => {
 		expect({ ...page.saveGlobal() }).toEqual({ ...login, serverUrl: "https://other.example", keyRevision: 3 });
 	});
 
+	it("asks the plugin to save, never writing the settings itself", () => {
+		const { pi: page, el, sent } = loadConnectionPage();
+		page.receiveGlobalSettings({ ...login, keyRevision: 3 });
+		sent.length = 0;
+		el("serverUrl").value = "https://other.example";
+
+		page.saveGlobal();
+
+		expect(sent.map((m) => m.event)).toEqual(["sendToPlugin"]);
+		expect({ ...sent[0]?.payload }).toEqual({
+			event: "saveConnection", serverUrl: "https://other.example", apiKey: "secret", keyRevision: 3,
+		});
+	});
+
+	it("takes the new key revision from the plugin's answer, leaving the form alone", () => {
+		const { pi: page, el, sent } = loadConnectionPage();
+		page.receiveGlobalSettings(login);
+		el("serverUrl").value = "typing";
+		sent.length = 0;
+
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4 });
+
+		expect(sent).toEqual([]);
+		expect(el("serverUrl").value).toBe("typing");
+		expect(page.saveGlobal().keyRevision).toBe(4);
+	});
+
+	it("reads the settings again after a save the plugin found out of date", () => {
+		const { pi: page, sent } = loadConnectionPage();
+
+		page.handlePluginMessage({ event: "settingsSaved", stale: true });
+
+		expect(sent.map((m) => m.event)).toEqual(["getGlobalSettings"]);
+	});
+
 	it("replaces a login key with one typed into the field", () => {
 		const { pi: page, el } = loadConnectionPage();
 		page.receiveGlobalSettings(login);
@@ -540,7 +575,10 @@ describe("connection section", () => {
 
 		el("serverUrl").listeners.change!(); // pi-common.js adds it on load.
 
-		expect(requests()).toEqual([{ event: "getAuthState", serverUrl: "https://bot.example", apiKey: "" }]);
+		expect(requests()).toEqual([
+			{ event: "saveConnection", serverUrl: "https://bot.example", apiKey: "" },
+			{ event: "getAuthState", serverUrl: "https://bot.example", apiKey: "" },
+		]);
 	});
 
 	it.each([
@@ -568,7 +606,7 @@ describe("connection section", () => {
 
 		el("authBtn").listeners.click!();
 
-		expect(sent.map((m) => m.event)).not.toContain("setGlobalSettings");
+		expect(sent.map((m) => m.payload?.event)).not.toContain("saveConnection");
 	});
 
 	it("saves the form, then logs in or out with the button", () => {
@@ -580,7 +618,7 @@ describe("connection section", () => {
 		el("authBtn").listeners.click!();
 
 		expect(sent.map((m) => m.payload?.event ?? m.event)).toEqual([
-			"setGlobalSettings", "logIn", "logOut",
+			"saveConnection", "logIn", "logOut",
 		]);
 	});
 

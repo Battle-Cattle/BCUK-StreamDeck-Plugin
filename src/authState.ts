@@ -1,6 +1,7 @@
 import streamDeck from "@elgato/streamdeck";
 import { checkKey, type KeyCheck } from "./appLogin";
 import { connectionFor, getStoredSettings } from "./globalSettings";
+import { hasUnconfirmedRevocations } from "./revocations";
 import { normalizeServerUrl } from "./serverUrl";
 
 /** The login state shown in a settings panel. It never carries the key. */
@@ -17,6 +18,10 @@ export type AuthState = {
 	/** Set when the plugin has just changed the saved settings, so the panel reads them again. */
 	settingsChanged?: boolean;
 };
+
+// Shown with every state for as long as the bot hasn't confirmed a revocation.
+const UNREVOKED_NOTICE =
+	"A previous login key couldn't be revoked yet. The plugin keeps trying; you can also delete it on that server's API Keys page.";
 
 /** The settings panel's form values that come with each request. */
 export interface PanelConnection {
@@ -62,13 +67,15 @@ export function loginPending(): boolean {
 }
 
 /**
- * Sends the state to the open settings panel; does nothing visible if it has been closed.
+ * Sends the state to the open settings panel, with a notice while a previous key is still
+ * unrevoked; does nothing visible if it has been closed.
  * @param state The state to show.
  * @returns Resolves once it has been handed to Stream Deck.
  */
 export async function send(state: AuthState): Promise<void> {
 	latestState++;
-	await streamDeck.ui.sendToPropertyInspector({ ...state });
+	const shown = hasUnconfirmedRevocations() ? withExtra(state, { message: UNREVOKED_NOTICE }) : state;
+	await streamDeck.ui.sendToPropertyInspector({ ...shown });
 }
 
 /**
