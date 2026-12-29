@@ -10,6 +10,8 @@
 let ws = null;
 let context = null;
 let globals = { serverUrl: "", apiKey: "" };
+// Names the settings last read, so the plugin can refuse every later save built on a refused one.
+let copyId = "";
 // The handler setupCatalogPage registered for the plugin's list messages, if the page has one.
 let catalogMessageHandler = null;
 // Whether the plugin has been asked for the login state since the page opened.
@@ -232,6 +234,7 @@ function groupByField(items, key) {
  */
 function applyGlobalSettings(s) {
 	const previous = globals;
+	copyId = `${Date.now()}-${Math.random()}`;
 	globals = readGlobalSettings(s);
 	showField("serverUrl", previous.serverUrl, globals.serverUrl);
 	showField("apiKey", shownKey(previous), shownKey(globals));
@@ -292,7 +295,7 @@ function saveGlobal() {
 	const rekeyed = next.apiKey !== globals.apiKey;
 	const edited = rekeyed || next.serverUrl !== globals.serverUrl;
 	globals = next;
-	if (edited) sendToPlugin({ event: "saveConnection", serverUrl, apiKey: next.apiKey, keyRevision });
+	if (edited) sendToPlugin({ event: "saveConnection", serverUrl, apiKey: next.apiKey, keyRevision, copy: copyId });
 	// The plugin counts each key change once, so a second edit before its reply isn't out of date.
 	if (rekeyed) globals.keyRevision = (keyRevision || 0) + 1;
 	updateUrlWarning();

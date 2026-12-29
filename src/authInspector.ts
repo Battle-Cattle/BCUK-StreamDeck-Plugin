@@ -11,18 +11,36 @@ import { asObject, type JsonObject, type JsonValue } from "./json";
 import { logIn, logOut } from "./loginFlow";
 import { isRevoking, onRevocationStatusChanged, revokeNow } from "./revocations";
 
+// The panel copies a save has been refused from. A panel counts its own key changes, so a later save
+// from one of these could carry an up-to-date revision while still built on the outdated copy.
+const refusedCopies = new Set<string>();
+
+/**
+ * Whether a panel's save must not choose the key.
+ * @param apiKey The key the panel sent.
+ * @param keyRevision The key revision the panel sent, if any.
+ * @param copy Which read of the settings the panel is editing, if it said.
+ * @returns True for an outdated copy, one already refused, or a key being revoked.
+ */
+function isStaleSave(apiKey: string, keyRevision: unknown, copy: unknown): boolean {
+	const outdated = (typeof keyRevision === "number" ? keyRevision : 0) < (getStoredSettings().keyRevision ?? 0);
+	const id = typeof copy === "string" ? copy : "";
+	const stale = outdated || refusedCopies.has(id) || isRevoking(apiKey);
+	if (stale && id) refusedCopies.add(id);
+	return stale;
+}
+
 /**
  * Saves a settings panel's Server URL and key. A panel whose copy predates a key change (a Log in
  * or Log out, say) would undo it, so only its Server URL is taken and it's told to read again. So is
  * one choosing a key whose revocation request is out, which may be dead by the time it answers.
  * @param panel The panel's form values.
- * @param keyRevision The key revision the panel last read, if any.
+ * @param message The panel's message, with the revision and copy it was edited from.
  * @returns Resolves once saved and the panel is told.
  */
-async function saveConnection(panel: PanelConnection, keyRevision: unknown): Promise<void> {
+async function saveConnection(panel: PanelConnection, message: JsonObject): Promise<void> {
 	const old = getStoredSettings();
-	const outdated = (typeof keyRevision === "number" ? keyRevision : 0) < (old.keyRevision ?? 0);
-	const stale = outdated || isRevoking(panel.apiKey);
+	const stale = isStaleSave(panel.apiKey, message.keyRevision, message.copy);
 	const apiKey = stale ? old.apiKey : panel.apiKey;
 	const saving = saveGlobalSettings({
 		serverUrl: panel.serverUrl.trim(),
@@ -69,7 +87,7 @@ export async function handleAuthMessage(payload: JsonValue): Promise<void> {
 		await send({ event: "authState", status: "loggedOut", message: reason });
 		return;
 	}
-	if (event === "saveConnection") await saveConnection(panel, message?.keyRevision);
+	if (event === "saveConnection") await saveConnection(panel, message ?? {});
 	else if (event === "logIn") await logIn(panel);
 	else if (event === "logOut") await logOut();
 	else await sendCurrentState(panel);

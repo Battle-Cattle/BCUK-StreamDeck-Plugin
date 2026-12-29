@@ -685,6 +685,22 @@ describe("a settings panel's save", () => {
 		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
 	});
 
+	it("refuses a later save from a copy it has refused, whatever revision it counts", async () => {
+		await saveGlobalSettings(loggedIn());
+		const { keyRevision = 0 } = getStoredSettings();
+		const send = (apiKey: string, revision: number, copy: string) =>
+			save({ serverUrl: bot.url, apiKey, keyRevision: revision, copy });
+
+		await send("first", keyRevision - 1, "a");
+		expect(await send("second", keyRevision, "a")).toEqual({ event: "settingsSaved", stale: true });
+		expect(getStoredSettings().apiKey).toBe("new-login");
+
+		await send("third", keyRevision, "b");
+		expect(getStoredSettings().apiKey).toBe("third");
+		// Let the replaced login's revocation finish: the next test reuses its name.
+		await vi.waitFor(() => expect(getPendingRevocations()).toEqual([]));
+	});
+
 	it("won't bring back a key while its revocation is out", async () => {
 		await saveGlobalSettings(loggedIn());
 		const realFetch = fetch;

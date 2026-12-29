@@ -536,7 +536,7 @@ describe("connection section", () => {
 
 		expect(sent.map((m) => m.event)).toEqual(["sendToPlugin"]);
 		expect({ ...sent[0]?.payload }).toEqual({
-			event: "saveConnection", serverUrl: "https://other.example", apiKey: "secret", keyRevision: 3,
+			event: "saveConnection", serverUrl: "https://other.example", apiKey: "secret", keyRevision: 3, copy: expect.any(String),
 		});
 	});
 
@@ -575,6 +575,23 @@ describe("connection section", () => {
 		expect(page.saveGlobal().keyRevision).toBe(5);
 	});
 
+	it("names the same copy of the settings in each save until it reads them again", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		const edit = (url: string) => {
+			el("serverUrl").value = url;
+			page.saveGlobal();
+		};
+		page.receiveGlobalSettings(login);
+		edit("https://one.example");
+		edit("https://two.example");
+		page.receiveGlobalSettings(login);
+		edit("https://three.example");
+
+		const copies = requests().filter((r) => r?.event === "saveConnection").map((r) => r?.copy);
+		expect(copies[0]).toBe(copies[1]);
+		expect(copies[2]).not.toBe(copies[1]);
+	});
+
 	it("keeps an unsaved edit when the settings are read again", () => {
 		const { pi: page, el } = loadConnectionPage();
 		page.receiveGlobalSettings({ serverUrl: "https://a.example", apiKey: "old" });
@@ -601,7 +618,7 @@ describe("connection section", () => {
 		el("serverUrl").listeners.change!(); // pi-common.js adds it on load.
 
 		expect(requests()).toEqual([
-			{ event: "saveConnection", serverUrl: "https://bot.example", apiKey: "" },
+			{ event: "saveConnection", serverUrl: "https://bot.example", apiKey: "", copy: "" },
 			{ event: "getAuthState", serverUrl: "https://bot.example", apiKey: "" },
 		]);
 	});
