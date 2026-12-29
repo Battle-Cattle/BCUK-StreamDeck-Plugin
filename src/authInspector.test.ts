@@ -154,6 +154,37 @@ describe("log in", () => {
 		expect(lastState()).toMatchObject({ status: "loggedIn", message: expect.stringContaining("previous key") });
 	});
 
+	it("revokes the key and keeps the old settings when Stream Deck can't save it", async () => {
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+
+		await panel("logIn");
+
+		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "" });
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "not saved" });
+		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
+	});
+
+	it("leaves a newer attempt in place when an older one's save fails", async () => {
+		let fail = () => {};
+		const write = new Promise<void>((_resolve, reject) => {
+			fail = () => reject(new Error("not saved"));
+		});
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockReturnValueOnce(write);
+		const first = panel("logIn");
+		await vi.waitFor(() => expect(getStoredSettings().apiKey).toBe("key-1"));
+		// A second login whose browser tab is never answered.
+		vi.mocked(streamDeck.system.openUrl).mockResolvedValue();
+		const second = panel("logIn");
+
+		fail();
+		await first;
+		await panel("getAuthState");
+
+		expect(lastState()).toEqual({ event: "authState", status: "loggingIn" });
+		await panel("logOut");
+		await second;
+	});
+
 	it("asks for a Server URL first", async () => {
 		await panel("logIn", "  ");
 

@@ -113,14 +113,22 @@ async function sendCurrentState(panel: PanelConnection, extra: StateExtra = {}):
 }
 
 /**
- * Saves a new login key.
+ * Saves a new login key. If Stream Deck won't store it, the key is revoked and the old settings are
+ * put back, so nothing uses a key that a restart would lose.
  * @param baseUrl The bot that issued the key.
  * @param apiKey The new key.
  * @returns The settings it replaced.
  */
 async function storeLogin(baseUrl: string, apiKey: string): Promise<GlobalSettings> {
 	const old = getStoredSettings();
-	await saveGlobalSettings({ serverUrl: old.serverUrl || baseUrl, apiKey, loginServerUrl: baseUrl });
+	try {
+		await saveGlobalSettings({ serverUrl: old.serverUrl || baseUrl, apiKey, loginServerUrl: baseUrl });
+	} catch (err) {
+		void revokeKey(baseUrl, apiKey);
+		// This restores the cached copy even if the write fails too.
+		await saveGlobalSettings(old).catch(() => {});
+		throw err;
+	}
 	return old;
 }
 
@@ -206,9 +214,11 @@ async function logIn(panel: PanelConnection): Promise<void> {
 	} catch (err) {
 		// A newer attempt, or Log out, has taken over the panel.
 		if (attempt.signal.aborted) return;
-		pending = null;
+		// Only this attempt's slot: a newer one may have started while this one was saving.
+		if (pending === attempt) pending = null;
 		const reason = err instanceof Error ? err.message : String(err);
 		streamDeck.logger.warn(`Log in failed: ${reason}`);
+		if (loginPending()) return;
 		await send({ event: "authState", status: "loggedOut", message: reason });
 	}
 }
