@@ -2,6 +2,7 @@ import streamDeck from "@elgato/streamdeck";
 import { revokeKey } from "./appLogin";
 import {
 	addPendingRevocation,
+	getAcceptedKey,
 	getPendingRevocations,
 	onGlobalSettingsChanged,
 	onSettingsStored,
@@ -75,9 +76,19 @@ async function attempt(serverUrl: string, apiKey: string): Promise<boolean> {
 	failures.set(apiKey, count);
 	streamDeck.logger.warn("Couldn't revoke a previous login key; it will be tried again.");
 	const delay = RETRY_DELAYS_MS[Math.min(count, RETRY_DELAYS_MS.length) - 1];
-	timers.set(apiKey, setTimeout(() => void revokeNow(apiKey), delay));
+	timers.set(apiKey, setTimeout(() => retry(apiKey), delay));
 	statusChanged();
 	return false;
+}
+
+/**
+ * Makes a due retry, unless a restart would still load the key: a replacement not yet stored leaves
+ * it in use. The write that stores it then sends the request.
+ * @param apiKey The key to revoke.
+ */
+function retry(apiKey: string): void {
+	timers.delete(apiKey);
+	if (apiKey !== getAcceptedKey()) void revokeNow(apiKey);
 }
 
 /**

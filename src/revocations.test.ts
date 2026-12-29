@@ -120,6 +120,30 @@ describe("revocations", () => {
 		expect(revocations.hasUnconfirmedRevocations()).toBe(true);
 	});
 
+	it("retries nothing while a restart would still load the key", async () => {
+		const { sd, settings, revoke } = await fresh();
+		let answer: (revoked: boolean) => void = () => {};
+		revoke.mockReturnValueOnce(new Promise<boolean>((resolve) => {
+			answer = resolve;
+		})).mockResolvedValue(false);
+		const login = { serverUrl: entry.serverUrl, apiKey: entry.apiKey, loginServerUrl: entry.serverUrl };
+		const replacement = { serverUrl: entry.serverUrl, apiKey: "pasted" };
+		await settings.saveGlobalSettings(login);
+		await settings.saveGlobalSettings(replacement);
+		await vi.advanceTimersByTimeAsync(0);
+		await settings.saveGlobalSettings(login);
+		vi.mocked(sd.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no"));
+		await settings.saveGlobalSettings(replacement).catch(() => {});
+
+		answer(false);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(revoke).toHaveBeenCalledTimes(1);
+		await settings.persistSettings();
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(revoke).toHaveBeenCalledTimes(2);
+	});
+
 	it("keeps asking at the longest delay", async () => {
 		const { revocations, revoke } = await fresh();
 		revoke.mockResolvedValue(false);

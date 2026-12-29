@@ -39,6 +39,9 @@ const saveStatusListeners = new Set<() => void>();
 // Whether the latest write was rejected, how many writes have started, and the timer for writing again.
 let unsaved = false;
 let writesStarted = 0;
+// The key in the newest write Stream Deck accepted, or in what it delivered, and which write that was.
+let acceptedKey = "";
+let acceptedWrite = 0;
 const writeRetry: { timer?: NodeJS.Timeout } = {};
 let markLoaded: () => void;
 const firstDelivery = new Promise<void>((resolve) => {
@@ -50,11 +53,11 @@ const firstDelivery = new Promise<void>((resolve) => {
  * them in reply to the initial request; later changes are all the plugin's own.
  */
 export function initGlobalSettings(): void {
-	streamDeck.settings.onDidReceiveGlobalSettings((ev) => applyGlobalSettings(ev.settings));
+	streamDeck.settings.onDidReceiveGlobalSettings((ev) => applyDelivery(ev.settings));
 	streamDeck.settings.getGlobalSettings().then(
 		// A delivery that arrived while the request was in flight is newer, so the reply mustn't replace it.
 		(settings) => {
-			if (!globalSettingsLoaded) applyGlobalSettings(settings);
+			if (!globalSettingsLoaded) applyDelivery(settings);
 		},
 		(err: unknown) => {
 			streamDeck.logger.error(`Couldn't read the global settings: ${String(err)}`);
@@ -103,6 +106,14 @@ function setUnsaved(value: boolean): void {
 }
 
 /**
+ * The key a restart would load, as far as Stream Deck has confirmed.
+ * @returns The key in the newest accepted write or delivery.
+ */
+export function getAcceptedKey(): string {
+	return acceptedKey;
+}
+
+/**
  * Writes settings to Stream Deck and tells the stored listeners.
  * @param settings The complete settings.
  * @returns Resolves once Stream Deck has been sent them.
@@ -120,6 +131,10 @@ async function store(settings: GlobalSettings): Promise<void> {
 		throw err;
 	}
 	report(false);
+	if (started > acceptedWrite) {
+		acceptedWrite = started;
+		acceptedKey = settings.apiKey;
+	}
 	for (const listener of storedListeners) listener(settings);
 }
 
@@ -158,8 +173,17 @@ export function getKeyChanges(): number {
 }
 
 /**
- * Caches a delivery of the global settings and tells the listeners.
+ * Takes a delivery from Stream Deck: what it holds is what a restart would load.
  * @param raw The settings as stored by Stream Deck.
+ */
+function applyDelivery(raw: JsonObject): void {
+	applyGlobalSettings(raw);
+	acceptedKey = globalSettings.apiKey;
+}
+
+/**
+ * Caches new global settings and tells the listeners.
+ * @param raw The settings as Stream Deck stores them.
  */
 function applyGlobalSettings(raw: JsonObject): void {
 	const previousKey = globalSettings.apiKey;
