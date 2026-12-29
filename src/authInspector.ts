@@ -54,9 +54,9 @@ async function saveConnection(panel: PanelConnection, message: JsonObject): Prom
 	// A replaced login is only revoked once the write is stored (see `initRevocations`): until then a
 	// restart would bring it back.
 	await saving.catch(() => void persistSettings());
-	await streamDeck.ui.sendToPropertyInspector(
-		stale ? { event: "settingsSaved", stale } : { event: "settingsSaved", keyRevision: saved ?? 0 },
-	);
+	// The reply goes to whichever panel is showing now, so it names the copy it answers.
+	const reply = { event: "settingsSaved", copy: message.copy };
+	await streamDeck.ui.sendToPropertyInspector(stale ? { ...reply, stale } : { ...reply, keyRevision: saved ?? 0 });
 }
 
 /**

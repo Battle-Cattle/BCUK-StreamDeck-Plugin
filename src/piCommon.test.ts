@@ -541,16 +541,28 @@ describe("connection section", () => {
 	});
 
 	it("takes the new key revision from the plugin's answer, leaving the form alone", () => {
-		const { pi: page, el, sent } = loadConnectionPage();
+		const { pi: page, el, sent, requests } = loadConnectionPage();
 		page.receiveGlobalSettings(login);
-		el("serverUrl").value = "typing";
+		el("serverUrl").value = "https://typed.example";
+		page.saveGlobal();
+		const copy = requests().find((r) => r?.event === "saveConnection")?.copy;
 		sent.length = 0;
+		el("serverUrl").value = "typing";
 
-		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4 });
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4, copy });
 
 		expect(sent).toEqual([]);
 		expect(el("serverUrl").value).toBe("typing");
 		expect(page.saveGlobal().keyRevision).toBe(4);
+	});
+
+	it("ignores the revision in an answer to another copy", () => {
+		const { pi: page } = loadConnectionPage();
+		page.receiveGlobalSettings({ ...login, keyRevision: 3 });
+
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4, copy: "another panel's" });
+
+		expect(page.saveGlobal().keyRevision).toBe(3);
 	});
 
 	it("reads the settings again after a save the plugin found out of date", () => {
@@ -568,7 +580,8 @@ describe("connection section", () => {
 			el("apiKey").value = apiKey;
 			page.saveGlobal();
 		}
-		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4 });
+		const copy = requests().find((r) => r?.event === "saveConnection")?.copy;
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4, copy });
 
 		const saves = requests().filter((r) => r?.event === "saveConnection");
 		expect(saves.map((r) => r?.keyRevision)).toEqual([3, 4]);

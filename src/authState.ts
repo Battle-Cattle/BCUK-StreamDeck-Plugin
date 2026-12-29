@@ -41,6 +41,8 @@ let latestState = 0;
 let lastSent: AuthState | undefined;
 // Set from a panel closing until one next asks for something.
 let panelClosed = false;
+// The action whose panel asked last.
+let asker: string | undefined;
 
 /**
  * Starts a login attempt, abandoning any earlier one.
@@ -87,15 +89,23 @@ export async function send(state: AuthState): Promise<void> {
 	await deliver(state);
 }
 
-/** Drops the last state and any key check still out, once their panel has closed: another must not be sent them. */
+/**
+ * Drops the last state and any key check still out, once their panel has closed: another must not be
+ * sent them. They're kept when the panel now showing is the one that asked, the closed one being older.
+ */
 export function forgetState(): void {
+	const current = streamDeck.ui.action?.id;
+	if (current && current === asker) return;
 	latestState++;
 	lastSent = undefined;
 	panelClosed = true;
 }
 
-/** Notes that a panel is asking for something, so states are its to be resent again. */
+/**
+ * Notes that a panel is asking for something, so states are its to be resent again.
+ */
 export function panelAsked(): void {
+	asker = streamDeck.ui.action?.id;
 	panelClosed = false;
 }
 

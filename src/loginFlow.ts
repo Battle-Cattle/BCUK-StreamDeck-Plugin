@@ -84,7 +84,13 @@ async function finishLogin(baseUrl: string, apiKey: string, start: GlobalSetting
 	}
 	const old = await storeLogin(baseUrl, apiKey);
 	// The replaced login is revoked; a pasted key isn't pending, as other computers may be using it.
-	const [check] = await Promise.all([checkKey(baseUrl, apiKey), revokeNow(old.apiKey)]);
+	const revoked = revokeNow(old.apiKey);
+	// A key logged out or replaced while it was being stored is sent nowhere, not even to be checked.
+	if (getStoredSettings().apiKey !== apiKey) {
+		await revoked;
+		return;
+	}
+	const [check] = await Promise.all([checkKey(baseUrl, apiKey), revoked]);
 	// Log out, a pasted key or another Log in may have happened while the bot was answering. A mere
 	// status check mustn't stop this state, as only it tells the panel to reload its list.
 	if (loginPending() || getStoredSettings().apiKey !== apiKey) return;

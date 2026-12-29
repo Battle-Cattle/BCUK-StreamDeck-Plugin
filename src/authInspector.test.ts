@@ -277,6 +277,27 @@ describe("log in", () => {
 		}
 	});
 
+	it("doesn't check a key logged out while it was being stored", async () => {
+		let stored = () => {};
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockReturnValueOnce(
+			new Promise<void>((resolve) => {
+				stored = resolve;
+			}),
+		);
+		const attempt = panel("logIn");
+		await vi.waitFor(() => expect(getStoredSettings().apiKey).toBe("key-1"));
+		await panel("logOut");
+		const spy = vi.spyOn(globalThis, "fetch");
+		try {
+			stored();
+			await attempt;
+
+			expect(spy.mock.calls.filter(([input]) => String(input).endsWith("/api/key"))).toEqual([]);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	it("leaves a newer attempt in place when an older one's save fails", async () => {
 		let fail = () => {};
 		const write = new Promise<void>((_resolve, reject) => {
@@ -691,6 +712,15 @@ describe("a settings panel's save", () => {
 		expect(getStoredSettings().apiKey).toBe("");
 	});
 
+	it("names the copy it answers", async () => {
+		await saveGlobalSettings(loggedIn());
+		const { keyRevision } = getStoredSettings();
+
+		const reply = await save({ serverUrl: bot.url, apiKey: "new-login", keyRevision, copy: "mine" });
+
+		expect(reply).toMatchObject({ event: "settingsSaved", copy: "mine" });
+	});
+
 	it("takes a key pasted into an up-to-date panel, keeping the replaced login to revoke", async () => {
 		await saveGlobalSettings(loggedIn());
 		const { keyRevision = 0 } = getStoredSettings();
@@ -733,7 +763,7 @@ describe("a settings panel's save", () => {
 			save({ serverUrl: bot.url, apiKey, keyRevision: revision, copy });
 
 		await send("first", keyRevision - 1, "a");
-		expect(await send("second", keyRevision, "a")).toEqual({ event: "settingsSaved", stale: true });
+		expect(await send("second", keyRevision, "a")).toEqual({ event: "settingsSaved", copy: "a", stale: true });
 		expect(getStoredSettings().apiKey).toBe("new-login");
 
 		await send("third", keyRevision, "b");
@@ -817,6 +847,34 @@ describe("initAuthInspector", () => {
 
 		expect(closed).toBeDefined();
 		expect(states()).toEqual([]);
+	});
+
+	it("keeps the showing panel's state when an older panel's close arrives late", async () => {
+		initAuthInspector();
+		const closed = vi.mocked(streamDeck.ui.onDidDisappear).mock.calls[0]?.[0] as (() => void) | undefined;
+		const ui = streamDeck.ui as { action?: { id: string } };
+		ui.action = { id: "b" };
+		try {
+			await panel("getAuthState");
+			closed?.();
+			vi.mocked(streamDeck.ui.sendToPropertyInspector).mockClear();
+			vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no"));
+			await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" }).catch(() => {});
+			await persistSettings();
+
+			await vi.waitFor(() => expect(states()).not.toEqual([]));
+
+			ui.action = { id: "c" };
+			closed?.();
+			vi.mocked(streamDeck.ui.sendToPropertyInspector).mockClear();
+			vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no"));
+			await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" }).catch(() => {});
+			await persistSettings();
+
+			expect(states()).toEqual([]);
+		} finally {
+			delete ui.action;
+		}
 	});
 
 	it("sends a closed panel's state to no other panel", async () => {

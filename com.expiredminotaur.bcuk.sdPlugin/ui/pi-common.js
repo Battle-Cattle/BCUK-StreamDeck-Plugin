@@ -96,12 +96,13 @@ function handleAuthState(state) {
 /**
  * Takes the plugin's answer to a save: the new key revision, or, for a save made from an
  * out-of-date copy, a request for the settings as they are now.
- * @param {{stale?: boolean, keyRevision?: number}} reply The plugin's settingsSaved message.
+ * @param {{stale?: boolean, keyRevision?: number, copy?: string}} reply The plugin's settingsSaved message.
  */
 function handleSettingsSaved(reply) {
 	if (reply.stale) send("getGlobalSettings");
 	// A reply to an earlier save mustn't take back the revision a later one has counted.
-	else globals.keyRevision = Math.max(globals.keyRevision || 0, reply.keyRevision);
+	// Nor may a reply to another panel, or to an older copy, move this one's on.
+	else if (reply.copy === copyId) globals.keyRevision = Math.max(globals.keyRevision || 0, reply.keyRevision);
 }
 
 /**
