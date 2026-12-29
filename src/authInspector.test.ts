@@ -15,6 +15,7 @@ import {
 	getStoredSettings,
 	hasGlobalSettings,
 	initGlobalSettings,
+	persistSettings,
 	removePendingRevocation,
 	saveGlobalSettings,
 } from "./globalSettings";
@@ -363,16 +364,18 @@ describe("log out", () => {
 	});
 
 	it("still revokes the key when Stream Deck can't store the cleared one", async () => {
-		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValue(new Error("not saved"));
 
 		await panel("logOut");
 
 		expect(bot.keys.size).toBe(0);
 		expect(getStoredSettings().apiKey).toBe("");
 		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("clear the login"));
-		// The clear is written again, and the panel is told it wasn't stored the first time.
+		// The clear is written again, and the panel is told it isn't stored yet.
 		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
-		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("didn't save it") });
+		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("hasn't saved") });
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockResolvedValue();
+		await persistSettings();
 	});
 
 	it("keeps the login, to try again, when it can neither store the clear nor reach the bot", async () => {
@@ -728,6 +731,21 @@ describe("a settings panel's save", () => {
 			release();
 			spy.mockRestore();
 		}
+	});
+
+	it("says the settings are unsaved until a write is accepted", async () => {
+		initAuthInspector();
+		await saveGlobalSettings(loggedIn());
+		await panel("getAuthState");
+		const rejected = new Error("not saved");
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected);
+
+		await save({ serverUrl: bot.url, apiKey: "new-login", keyRevision: getStoredSettings().keyRevision });
+		const unsaved = expect.objectContaining({ message: expect.stringContaining("hasn't saved") });
+		expect(states()).toContainEqual(unsaved);
+		await persistSettings();
+
+		await vi.waitFor(() => expect(lastState()).not.toHaveProperty("message", expect.stringContaining("hasn't saved")));
 	});
 
 	it("saves nothing while the settings are unread", async () => {

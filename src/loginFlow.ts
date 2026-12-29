@@ -204,10 +204,8 @@ async function reportLogOut(
 		await sendCurrentState(getStoredSettings(), { message, settingsChanged: true });
 		return;
 	}
-	if (!cleared) {
-		void persistSettings();
-		if (!replaced) message = "Logged out, but Stream Deck didn't save it. The plugin is trying again; check this panel after a restart.";
-	}
+	// The panel says the settings are unsaved for as long as they are.
+	if (!cleared) void persistSettings();
 	if (replaced) await sendCurrentState(getStoredSettings(), { message });
-	else if (message || !revoked) await send({ event: "authState", status: "loggedOut", message });
+	else if (message || !revoked || !cleared) await send({ event: "authState", status: "loggedOut", message });
 }

@@ -35,6 +35,10 @@ let globalSettings: GlobalSettings = { serverUrl: "", apiKey: "" };
 let globalSettingsLoaded = false;
 const globalSettingsListeners = new Set<() => void>();
 const storedListeners = new Set<(stored: GlobalSettings) => void>();
+const saveStatusListeners = new Set<() => void>();
+// Whether the latest write was rejected, and the timer for writing again.
+let unsaved = false;
+let writeRetry: NodeJS.Timeout | undefined;
 let markLoaded: () => void;
 const firstDelivery = new Promise<void>((resolve) => {
 	markLoaded = resolve;
@@ -72,32 +76,67 @@ export function onSettingsStored(listener: (stored: GlobalSettings) => void): vo
 }
 
 /**
+ * Registers a callback run when Stream Deck starts rejecting writes, or accepts one again.
+ * @param listener Called with no arguments; read the state with {@link hasUnsavedSettings}.
+ */
+export function onSaveStatusChanged(listener: () => void): void {
+	saveStatusListeners.add(listener);
+}
+
+/**
+ * Whether the latest write was rejected, so a restart would load something older.
+ * @returns True until a later write is accepted.
+ */
+export function hasUnsavedSettings(): boolean {
+	return unsaved;
+}
+
+/**
+ * Records whether the latest write was rejected, telling the listeners when that changes.
+ * @param value True after a rejection, false after an accepted write.
+ */
+function setUnsaved(value: boolean): void {
+	if (unsaved === value) return;
+	unsaved = value;
+	for (const listener of saveStatusListeners) listener();
+}
+
+/**
  * Writes settings to Stream Deck and tells the stored listeners.
  * @param settings The complete settings.
  * @returns Resolves once Stream Deck has been sent them.
  */
 async function store(settings: GlobalSettings): Promise<void> {
-	await streamDeck.settings.setGlobalSettings(settings);
+	try {
+		await streamDeck.settings.setGlobalSettings(settings);
+	} catch (err) {
+		setUnsaved(true);
+		throw err;
+	}
+	setUnsaved(false);
 	for (const listener of storedListeners) listener(settings);
 }
 
-// How long to wait before each further attempt to write the settings.
-const WRITE_RETRY_DELAYS_MS = [1000, 5000];
+// How long to wait before each further attempt to write the settings; the last delay repeats.
+const WRITE_RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 300_000] as const;
 
 /**
- * Writes the current settings again after a write Stream Deck rejected, retrying if it still does:
- * what's left stored would otherwise be loaded after a restart. It writes what's current at the
+ * Writes the current settings again after a write Stream Deck rejected, retrying until it accepts
+ * them: what's left stored would otherwise be loaded after a restart. It writes what's current at the
  * time, so it can't overwrite anything newer.
  * @param attempt How many attempts have failed so far.
  * @returns Resolves once this attempt is over; a retry runs later.
  */
 export async function persistSettings(attempt = 0): Promise<void> {
+	clearTimeout(writeRetry);
 	try {
 		await store(globalSettings);
 	} catch (err) {
 		streamDeck.logger.error(`Couldn't save the settings: ${String(err)}`);
-		const delay = WRITE_RETRY_DELAYS_MS[attempt];
-		if (delay !== undefined) setTimeout(() => void persistSettings(attempt + 1), delay);
+		const delay = WRITE_RETRY_DELAYS_MS[Math.min(attempt, WRITE_RETRY_DELAYS_MS.length - 1)];
+		// Only one retry waits at a time, however many writes have failed.
+		clearTimeout(writeRetry);
+		writeRetry = setTimeout(() => void persistSettings(attempt + 1), delay);
 	}
 }
 

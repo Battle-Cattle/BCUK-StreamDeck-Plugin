@@ -10,6 +10,7 @@ import {
 	getPendingRevocations,
 	getStoredSettings,
 	initGlobalSettings,
+	hasUnsavedSettings,
 	persistSettings,
 	readGlobalSettings,
 	removePendingRevocation,
@@ -220,7 +221,7 @@ describe("pending revocations", () => {
 describe("persistSettings", () => {
 	it.each([
 		["until one succeeds", 1, 2],
-		["a limited number of times", 5, 3],
+		["however long Stream Deck goes on rejecting them", 5, 6],
 	])("retries a write Stream Deck rejects %s", async (_what, failures, writes) => {
 		initGlobalSettings();
 		const write = vi.mocked(streamDeck.settings.setGlobalSettings);
@@ -230,7 +231,8 @@ describe("persistSettings", () => {
 		let made: number;
 		try {
 			await persistSettings();
-			await vi.advanceTimersByTimeAsync(60_000);
+			expect(hasUnsavedSettings()).toBe(true);
+			await vi.advanceTimersByTimeAsync(1_000_000);
 			made = write.mock.calls.length;
 		} finally {
 			vi.useRealTimers();
@@ -238,6 +240,7 @@ describe("persistSettings", () => {
 		}
 
 		expect(made).toBe(writes);
+		expect(hasUnsavedSettings()).toBe(false);
 		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("save the settings"));
 	});
 });

@@ -40,6 +40,17 @@ function statusChanged(): void {
 	for (const listener of statusListeners) listener();
 }
 
+/** Drops the retry and failure of any key that's no longer pending, so it starts afresh if it is again. */
+function retireReclaimed(): void {
+	const pending = new Set(getPendingRevocations().map((entry) => entry.apiKey));
+	for (const [apiKey, timer] of timers) {
+		if (pending.has(apiKey)) continue;
+		clearTimeout(timer);
+		timers.delete(apiKey);
+		failures.delete(apiKey);
+	}
+}
+
 /**
  * Asks the bot once to revoke a pending key, then forgets it or schedules another try.
  * @param serverUrl The bot that issued the key.
@@ -109,6 +120,7 @@ export function hasUnconfirmedRevocations(): boolean {
 export function initRevocations(): void {
 	let resumed = false;
 	onGlobalSettingsChanged(() => {
+		retireReclaimed();
 		if (resumed) return;
 		resumed = true;
 		for (const { apiKey } of getPendingRevocations()) void revokeNow(apiKey);

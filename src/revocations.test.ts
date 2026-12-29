@@ -82,6 +82,22 @@ describe("revocations", () => {
 		expect(settings.getPendingRevocations()).toEqual([]);
 	});
 
+	it("starts afresh on a key that was reclaimed and then replaced again", async () => {
+		const { settings, revoke, revocations } = await fresh();
+		revoke.mockResolvedValue(false);
+		const login = { serverUrl: entry.serverUrl, apiKey: entry.apiKey, loginServerUrl: entry.serverUrl };
+		await settings.saveGlobalSettings(login);
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: "pasted" });
+		await vi.advanceTimersByTimeAsync(0);
+
+		await settings.saveGlobalSettings(login);
+		expect(revocations.hasUnconfirmedRevocations()).toBe(false);
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: "pasted" });
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(revoke).toHaveBeenCalledTimes(2);
+	});
+
 	it("keeps asking at the longest delay", async () => {
 		const { revocations, revoke } = await fresh();
 		revoke.mockResolvedValue(false);

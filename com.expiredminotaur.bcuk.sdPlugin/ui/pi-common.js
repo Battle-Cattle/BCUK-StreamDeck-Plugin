@@ -11,7 +11,8 @@ let ws = null;
 let context = null;
 let globals = { serverUrl: "", apiKey: "" };
 // Names the settings last read, so the plugin can refuse every later save built on a refused one.
-let copyId = "";
+// Saves made before the first read are built on a copy too, so it starts with a name.
+let copyId = newCopyId();
 // The handler setupCatalogPage registered for the plugin's list messages, if the page has one.
 let catalogMessageHandler = null;
 // Whether the plugin has been asked for the login state since the page opened.
@@ -228,13 +229,21 @@ function groupByField(items, key) {
 }
 
 /**
+ * A name for a newly read copy of the settings.
+ * @returns {string} One no other copy has.
+ */
+function newCopyId() {
+	return `${Date.now()}-${Math.random()}`;
+}
+
+/**
  * Shows the stored global settings in the connection fields, leaving a field the user has edited
  * and not yet saved.
  * @param {object} s The stored global settings.
  */
 function applyGlobalSettings(s) {
 	const previous = globals;
-	copyId = `${Date.now()}-${Math.random()}`;
+	copyId = newCopyId();
 	globals = readGlobalSettings(s);
 	showField("serverUrl", previous.serverUrl, globals.serverUrl);
 	showField("apiKey", shownKey(previous), shownKey(globals));

@@ -618,7 +618,7 @@ describe("connection section", () => {
 		el("serverUrl").listeners.change!(); // pi-common.js adds it on load.
 
 		expect(requests()).toEqual([
-			{ event: "saveConnection", serverUrl: "https://bot.example", apiKey: "", copy: "" },
+			{ event: "saveConnection", serverUrl: "https://bot.example", apiKey: "", copy: expect.stringMatching(/./) },
 			{ event: "getAuthState", serverUrl: "https://bot.example", apiKey: "" },
 		]);
 	});

@@ -3,6 +3,7 @@ import { type PanelConnection, resendState, send, sendCurrentState } from "./aut
 import {
 	getStoredSettings,
 	hasGlobalSettings,
+	onSaveStatusChanged,
 	persistSettings,
 	saveGlobalSettings,
 	whenGlobalSettingsLoaded,
@@ -98,11 +99,13 @@ export async function handleAuthMessage(payload: JsonValue): Promise<void> {
  * Starts answering settings panels' connection and login messages. Call once, before `streamDeck.connect()`.
  */
 export function initAuthInspector(): void {
-	onRevocationStatusChanged(() => {
+	const refresh = () => {
 		resendState().catch((err: unknown) => {
 			streamDeck.logger.warn(`Couldn't update the panel: ${String(err)}`);
 		});
-	});
+	};
+	onRevocationStatusChanged(refresh);
+	onSaveStatusChanged(refresh);
 	streamDeck.ui.onSendToPlugin((ev) => {
 		handleAuthMessage(ev.payload).catch((err: unknown) => {
 			streamDeck.logger.error(`Panel request failed: ${String(err)}`);
