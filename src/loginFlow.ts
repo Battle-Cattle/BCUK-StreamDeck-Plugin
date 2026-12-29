@@ -30,13 +30,19 @@ import { isPlainHttpToRemote, normalizeServerUrl } from "./serverUrl";
  */
 async function storeLogin(baseUrl: string, apiKey: string): Promise<GlobalSettings> {
 	const old = getStoredSettings();
+	const serverUrl = old.serverUrl || baseUrl;
 	try {
-		await saveGlobalSettings({ serverUrl: old.serverUrl || baseUrl, apiKey, loginServerUrl: baseUrl });
+		await saveGlobalSettings({ serverUrl, apiKey, loginServerUrl: baseUrl });
 	} catch (err) {
 		void revokeKey(baseUrl, apiKey);
 		// Unless something newer (e.g. Log out) has been saved meanwhile. This restores the cached
 		// copy even if the write fails too.
-		if (getStoredSettings().apiKey === apiKey) await saveGlobalSettings(old).catch(() => {});
+		const current = getStoredSettings();
+		if (current.apiKey === apiKey) {
+			// A Server URL edited while the write was pending is kept.
+			const kept = current.serverUrl === serverUrl ? old.serverUrl : current.serverUrl;
+			await saveGlobalSettings({ ...old, serverUrl: kept }).catch(() => {});
+		}
 		throw err;
 	}
 	return old;
@@ -147,7 +153,7 @@ export async function logIn(panel: PanelConnection): Promise<void> {
 		const reason = err instanceof Error ? err.message : String(err);
 		streamDeck.logger.warn(`Log in failed: ${reason}`);
 		if (loginPending()) return;
-		await sendCurrentState(getStoredSettings(), { message: reason });
+		await sendCurrentState(getStoredSettings(), { message: reason, settingsChanged: true });
 	}
 }
 

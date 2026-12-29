@@ -59,7 +59,7 @@ describe("log in", () => {
 		await panel("logIn");
 
 		expect(getStoredSettings().apiKey).toBe("");
-		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "Login cancelled in the browser" });
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "Login cancelled in the browser", settingsChanged: true });
 		expect(streamDeck.logger.warn).toHaveBeenCalledWith("Log in failed: Login cancelled in the browser");
 	});
 
@@ -160,7 +160,7 @@ describe("log in", () => {
 		await panel("logIn");
 
 		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "", keyRevision: expect.any(Number) });
-		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "not saved" });
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "not saved", settingsChanged: true });
 		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
 	});
 
@@ -193,7 +193,7 @@ describe("log in", () => {
 			event: "authState",
 			status: "apiKey",
 			name: "Sam",
-			message: "Login cancelled in the browser",
+			message: "Login cancelled in the browser", settingsChanged: true,
 		});
 	});
 
@@ -298,6 +298,22 @@ describe("log in", () => {
 
 		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "Enter the Server URL first." });
 		expect(streamDeck.system.openUrl).not.toHaveBeenCalled();
+	});
+
+	it("keeps a Server URL edited while the failing login was being written", async () => {
+		let fail = () => {};
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockImplementationOnce(
+			() => new Promise<void>((_resolve, reject) => {
+				fail = () => reject(new Error("not saved"));
+			}),
+		);
+		const attempt = panel("logIn");
+		await vi.waitFor(() => expect(getStoredSettings().apiKey).not.toBe(""));
+		await saveGlobalSettings({ ...getStoredSettings(), serverUrl: "https://new.example" });
+		fail();
+		await attempt;
+
+		expect(getStoredSettings()).toMatchObject({ serverUrl: "https://new.example", apiKey: "" });
 	});
 });
 
