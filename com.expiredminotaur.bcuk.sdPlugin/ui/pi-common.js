@@ -241,15 +241,18 @@ function readGlobalSettings(raw) {
 /**
  * Saves the form's connection fields as the plugin-wide settings (setGlobalSettings replaces the
  * whole object, so every field is sent). An empty key field keeps a login key, which the field
- * never shows; typing a key replaces it.
+ * never shows; typing a key replaces it. Nothing is sent for an unedited form: this page's copy
+ * may not have caught up with a key the plugin has just saved.
  * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string}} The saved settings.
  */
 function saveGlobal() {
 	const serverUrl = document.getElementById("serverUrl").value.trim();
 	const apiKey = document.getElementById("apiKey").value.trim();
 	const { loginServerUrl } = globals;
-	globals = !apiKey && loginServerUrl ? { serverUrl, apiKey: globals.apiKey, loginServerUrl } : { serverUrl, apiKey };
-	send("setGlobalSettings", globals);
+	const next = !apiKey && loginServerUrl ? { serverUrl, apiKey: globals.apiKey, loginServerUrl } : { serverUrl, apiKey };
+	const edited = next.serverUrl !== globals.serverUrl || next.apiKey !== globals.apiKey;
+	globals = next;
+	if (edited) send("setGlobalSettings", globals);
 	updateUrlWarning();
 	return globals;
 }

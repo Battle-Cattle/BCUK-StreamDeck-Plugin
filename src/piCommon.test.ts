@@ -552,6 +552,17 @@ describe("connection section", () => {
 		expect(el("authStatus").textContent).toBe(text);
 	});
 
+	it("doesn't save an unedited form over a key the plugin may have just saved", () => {
+		const { el, sent } = loadConnectionPage();
+		el("serverUrl").value = "https://bot.example";
+		el("authBtn").listeners.click!();
+		sent.length = 0;
+
+		el("authBtn").listeners.click!();
+
+		expect(sent.map((m) => m.event)).not.toContain("setGlobalSettings");
+	});
+
 	it("saves the form, then logs in or out with the button", () => {
 		const { pi: page, el, sent } = loadConnectionPage();
 		el("serverUrl").value = "https://bot.example";
@@ -561,7 +572,7 @@ describe("connection section", () => {
 		el("authBtn").listeners.click!();
 
 		expect(sent.map((m) => m.payload?.event ?? m.event)).toEqual([
-			"setGlobalSettings", "logIn", "setGlobalSettings", "logOut",
+			"setGlobalSettings", "logIn", "logOut",
 		]);
 	});
 

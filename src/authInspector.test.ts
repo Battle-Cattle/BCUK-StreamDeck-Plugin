@@ -164,6 +164,66 @@ describe("log in", () => {
 		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
 	});
 
+	it("doesn't bring the old settings back when a save fails after Log out", async () => {
+		bot.keys.add("old");
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "old", loginServerUrl: bot.url });
+		let fail = () => {};
+		const write = new Promise<void>((_resolve, reject) => {
+			fail = () => reject(new Error("not saved"));
+		});
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockReturnValueOnce(write);
+		const attempt = panel("logIn");
+		await vi.waitFor(() => expect(getStoredSettings().apiKey).toBe("key-1"));
+
+		await panel("logOut");
+		fail();
+		await attempt;
+
+		expect(getStoredSettings().apiKey).toBe("");
+	});
+
+	it("still reports a pasted key as in use when a login is cancelled", async () => {
+		bot.keys.add("pasted");
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "pasted" });
+		bot.consent = "cancel";
+
+		await panel("logIn");
+
+		expect(lastState()).toEqual({
+			event: "authState",
+			status: "apiKey",
+			name: "Sam",
+			message: "Login cancelled in the browser",
+		});
+	});
+
+	it("still tells the panel to reload when a status check overtakes the login's own", async () => {
+		const realFetch = fetch;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let checks = 0;
+		// Hold only the login's own check.
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			if (String(input).endsWith("/api/key") && ++checks === 1) await held;
+			return realFetch(input, init);
+		});
+		try {
+			const attempt = panel("logIn");
+			await vi.waitFor(() => expect(checks).toBe(1));
+
+			await panel("getAuthState");
+			release();
+			await attempt;
+
+			expect(lastState()).toMatchObject({ status: "loggedIn", justLoggedIn: true });
+		} finally {
+			release();
+			spy.mockRestore();
+		}
+	});
+
 	it("leaves a newer attempt in place when an older one's save fails", async () => {
 		let fail = () => {};
 		const write = new Promise<void>((_resolve, reject) => {

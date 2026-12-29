@@ -12,6 +12,8 @@ interface FakeBotState {
 	logins: URL[];
 	/** Keys that work. */
 	keys: Set<string>;
+	/** Keys handed out so far, so a revoked key's name isn't reused. */
+	issued: number;
 	/** Every request's path, in order. */
 	requests: string[];
 }
@@ -72,7 +74,7 @@ async function exchange(bot: FakeBotState, req: IncomingMessage, res: ServerResp
 		json(res, 400, { ok: false, error: "Invalid or expired code" });
 		return;
 	}
-	const token = `key-${bot.keys.size + 1}`;
+	const token = `key-${++bot.issued}`;
 	bot.keys.add(token);
 	json(res, 200, { token });
 }
@@ -108,7 +110,7 @@ function handle(bot: FakeBotState, req: IncomingMessage, res: ServerResponse): v
  * @returns The running fake, with the switches a test sets to make it misbehave.
  */
 export async function startFakeBot() {
-	const state: FakeBotState = { consent: "allow", exchangeError: "", logins: [], keys: new Set(), requests: [] };
+	const state: FakeBotState = { consent: "allow", exchangeError: "", logins: [], keys: new Set(), issued: 0, requests: [] };
 	const server = createServer((req, res) => handle(state, req, res));
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	return Object.assign(state, {

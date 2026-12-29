@@ -125,8 +125,9 @@ async function storeLogin(baseUrl: string, apiKey: string): Promise<GlobalSettin
 		await saveGlobalSettings({ serverUrl: old.serverUrl || baseUrl, apiKey, loginServerUrl: baseUrl });
 	} catch (err) {
 		void revokeKey(baseUrl, apiKey);
-		// This restores the cached copy even if the write fails too.
-		await saveGlobalSettings(old).catch(() => {});
+		// Unless something newer (e.g. Log out) has been saved meanwhile. This restores the cached
+		// copy even if the write fails too.
+		if (getStoredSettings().apiKey === apiKey) await saveGlobalSettings(old).catch(() => {});
 		throw err;
 	}
 	return old;
@@ -169,14 +170,14 @@ async function finishLogin(baseUrl: string, apiKey: string, start: GlobalSetting
 	if (connectionChanged(baseUrl, start)) {
 		void revokeKey(baseUrl, apiKey);
 		const message = "The connection changed while you were logging in, so nothing was saved. Log in again.";
-		await send({ event: "authState", status: "loggedOut", message });
+		await sendCurrentState(getStoredSettings(), { message });
 		return;
 	}
 	const old = await storeLogin(baseUrl, apiKey);
-	const request = ++latestState;
 	const [check, notice] = await Promise.all([checkKey(baseUrl, apiKey), revokeReplaced(old)]);
-	// Log out, or another Log in, may have happened while the bot was answering.
-	if (request !== latestState) return;
+	// Log out, a pasted key or another Log in may have happened while the bot was answering. A mere
+	// status check mustn't stop this state, as only it tells the panel to reload its list.
+	if (loginPending() || getStoredSettings().apiKey !== apiKey) return;
 	await send(withExtra(checkedState("loggedIn", check), { message: notice, justLoggedIn: true }));
 }
 
@@ -219,7 +220,7 @@ async function logIn(panel: PanelConnection): Promise<void> {
 		const reason = err instanceof Error ? err.message : String(err);
 		streamDeck.logger.warn(`Log in failed: ${reason}`);
 		if (loginPending()) return;
-		await send({ event: "authState", status: "loggedOut", message: reason });
+		await sendCurrentState(getStoredSettings(), { message: reason });
 	}
 }
 
