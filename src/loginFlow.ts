@@ -132,22 +132,48 @@ export async function logIn(panel: PanelConnection): Promise<void> {
 
 /**
  * Clears the login key, then revokes it on the bot; it stays cleared if the bot can't be reached.
+ * If neither works, the login is put back so Log out can be tried again.
  * @returns Resolves once the outcome is sent.
  */
 export async function logOut(): Promise<void> {
 	abandonAttempt();
-	const { serverUrl, loginServerUrl, apiKey } = getStoredSettings();
+	const old = getStoredSettings();
+	const { serverUrl, loginServerUrl, apiKey } = old;
 	if (!loginServerUrl) {
 		await send({ event: "authState", status: "loggedOut" });
 		return;
 	}
 	// Forget it before asking the bot, so nothing that happens meanwhile can leave it saved.
-	await saveGlobalSettings({ serverUrl, apiKey: "" });
-	await send({ event: "authState", status: "loggedOut", settingsChanged: true });
-	const revoked = await revokeKey(loginServerUrl, apiKey);
-	const message = revoked ? undefined : "Logged out here, but the bot couldn't be reached: the key may still be listed on the API Keys page.";
-	const now = getStoredSettings();
+	const cleared = await saveGlobalSettings({ serverUrl, apiKey: "" }).then(() => true, (err: unknown) => {
+		streamDeck.logger.error(`Couldn't clear the login from the settings: ${String(err)}`);
+		return false;
+	});
+	// The revocation mustn't depend on the panel hearing about it.
+	const revoking = revokeKey(loginServerUrl, apiKey);
+	await send({ event: "authState", status: "loggedOut", settingsChanged: true }).catch((err: unknown) => {
+		streamDeck.logger.warn(`Couldn't tell the panel about Log out: ${String(err)}`);
+	});
+	await reportLogOut(old, cleared, await revoking);
+}
+
+/**
+ * Tells the panel how Log out ended, when there's more to say than that it's logged out.
+ * @param old The settings from before Log out.
+ * @param cleared Whether Stream Deck stored the cleared key.
+ * @param revoked Whether the bot confirmed the key no longer works.
+ * @returns Resolves once any further state is sent.
+ */
+async function reportLogOut(old: GlobalSettings, cleared: boolean, revoked: boolean): Promise<void> {
 	// A login or a pasted key that arrived while the bot was answering is what's shown.
-	if (loginPending() || now.apiKey) await sendCurrentState(now, { message });
+	const replaced = loginPending() || getStoredSettings().apiKey !== "";
+	let message: string | undefined;
+	if (!revoked && !cleared && !replaced) {
+		await saveGlobalSettings(old).catch(() => {});
+		message = "Couldn't log out: the settings weren't saved and the bot couldn't be reached. Try again.";
+		await sendCurrentState(getStoredSettings(), { message, settingsChanged: true });
+		return;
+	}
+	if (!revoked) message = "Logged out here, but the bot couldn't be reached: the key may still be listed on the API Keys page.";
+	if (replaced) await sendCurrentState(getStoredSettings(), { message });
 	else if (message) await send({ event: "authState", status: "loggedOut", message });
 }

@@ -300,6 +300,35 @@ describe("log out", () => {
 		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "k", loginServerUrl: bot.url });
 	});
 
+	it("still revokes the key when Stream Deck can't store the cleared one", async () => {
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+
+		await panel("logOut");
+
+		expect(bot.keys.size).toBe(0);
+		expect(getStoredSettings().apiKey).toBe("");
+		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("clear the login"));
+	});
+
+	it("keeps the login, to try again, when it can neither store the clear nor reach the bot", async () => {
+		bot.close();
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+
+		await panel("logOut");
+
+		expect(getStoredSettings()).toMatchObject({ apiKey: "k", loginServerUrl: bot.url });
+		expect(lastState()).toMatchObject({ settingsChanged: true, message: expect.stringContaining("Couldn't log out") });
+	});
+
+	it("revokes the key when the panel can't be told", async () => {
+		vi.mocked(streamDeck.ui.sendToPropertyInspector).mockRejectedValueOnce(new Error("closed"));
+
+		await panel("logOut");
+
+		expect(bot.keys.size).toBe(0);
+		expect(streamDeck.logger.warn).toHaveBeenCalledWith(expect.stringContaining("tell the panel"));
+	});
+
 	it("revokes the key and clears it", async () => {
 		await panel("logOut");
 
