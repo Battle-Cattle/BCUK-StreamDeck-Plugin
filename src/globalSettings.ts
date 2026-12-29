@@ -36,9 +36,10 @@ let globalSettingsLoaded = false;
 const globalSettingsListeners = new Set<() => void>();
 const storedListeners = new Set<(stored: GlobalSettings) => void>();
 const saveStatusListeners = new Set<() => void>();
-// Whether the latest write was rejected, and the timer for writing again.
+// Whether the latest write was rejected, how many writes have started, and the timer for writing again.
 let unsaved = false;
-let writeRetry: NodeJS.Timeout | undefined;
+let writesStarted = 0;
+const writeRetry: { timer?: NodeJS.Timeout } = {};
 let markLoaded: () => void;
 const firstDelivery = new Promise<void>((resolve) => {
 	markLoaded = resolve;
@@ -107,13 +108,18 @@ function setUnsaved(value: boolean): void {
  * @returns Resolves once Stream Deck has been sent them.
  */
 async function store(settings: GlobalSettings): Promise<void> {
+	const started = ++writesStarted;
+	// Each write holds everything, so only the latest one says whether the settings are saved.
+	const report = (rejected: boolean) => {
+		if (started === writesStarted) setUnsaved(rejected);
+	};
 	try {
 		await streamDeck.settings.setGlobalSettings(settings);
 	} catch (err) {
-		setUnsaved(true);
+		report(true);
 		throw err;
 	}
-	setUnsaved(false);
+	report(false);
 	for (const listener of storedListeners) listener(settings);
 }
 
@@ -128,15 +134,15 @@ const WRITE_RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 300_000] as const;
  * @returns Resolves once this attempt is over; a retry runs later.
  */
 export async function persistSettings(attempt = 0): Promise<void> {
-	clearTimeout(writeRetry);
+	clearTimeout(writeRetry.timer);
 	try {
 		await store(globalSettings);
 	} catch (err) {
 		streamDeck.logger.error(`Couldn't save the settings: ${String(err)}`);
 		const delay = WRITE_RETRY_DELAYS_MS[Math.min(attempt, WRITE_RETRY_DELAYS_MS.length - 1)];
 		// Only one retry waits at a time, however many writes have failed.
-		clearTimeout(writeRetry);
-		writeRetry = setTimeout(() => void persistSettings(attempt + 1), delay);
+		clearTimeout(writeRetry.timer);
+		writeRetry.timer = setTimeout(() => void persistSettings(attempt + 1), delay);
 	}
 }
 

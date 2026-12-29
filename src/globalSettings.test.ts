@@ -219,6 +219,25 @@ describe("pending revocations", () => {
 });
 
 describe("persistSettings", () => {
+	it("stays unsaved when an older write is accepted after a newer one was rejected", async () => {
+		initGlobalSettings();
+		const write = vi.mocked(streamDeck.settings.setGlobalSettings);
+		let accept = () => {};
+		write.mockReturnValueOnce(new Promise<void>((resolve) => {
+			accept = resolve;
+		}));
+		const older = saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "" });
+		write.mockRejectedValueOnce(new Error("no"));
+		await saveGlobalSettings({ serverUrl: "https://b.example", apiKey: "" }).catch(() => {});
+
+		accept();
+		await older;
+
+		expect(hasUnsavedSettings()).toBe(true);
+		await persistSettings();
+		expect(hasUnsavedSettings()).toBe(false);
+	});
+
 	it.each([
 		["until one succeeds", 1, 2],
 		["however long Stream Deck goes on rejecting them", 5, 6],
