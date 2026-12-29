@@ -279,6 +279,20 @@ describe("log in", () => {
 		expect(streamDeck.system.openUrl).not.toHaveBeenCalled();
 	});
 
+	it("keeps a pasted key shown as in use when Log in is refused", async () => {
+		await handleAuthMessage({ event: "logIn", serverUrl: "http://192.168.1.5:3000", apiKey: "pasted" });
+
+		expect(lastState()).toMatchObject({ status: "apiKey", message: expect.stringContaining("needs an https://") });
+	});
+
+	it("doesn't show another server's login key as in use when Log in is refused", async () => {
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "theirs", loginServerUrl: bot.url });
+
+		await handleAuthMessage({ event: "logIn", serverUrl: "http://192.168.1.5:3000", apiKey: "theirs" });
+
+		expect(lastState()).toMatchObject({ status: "loggedOut" });
+	});
+
 	it("asks for a Server URL first", async () => {
 		await panel("logIn", "  ");
 
@@ -376,6 +390,31 @@ describe("log out", () => {
 			await saveGlobalSettings({ serverUrl: bot.url, apiKey: "newer", loginServerUrl: bot.url });
 			await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" });
 			failWrite();
+			await attempt;
+		} finally {
+			spy.mockRestore();
+		}
+
+		expect(getStoredSettings().apiKey).toBe("");
+	});
+
+	it("leaves a key pasted and cleared in the panel while both fail", async () => {
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+		let fail = () => {};
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementationOnce(
+			() => new Promise((_resolve, reject) => {
+				fail = () => reject(new Error("offline"));
+			}),
+		);
+		const panelSaves = vi.mocked(streamDeck.settings.onDidReceiveGlobalSettings).mock.calls.at(-1)?.[0];
+		try {
+			const attempt = panel("logOut");
+			await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+			const { keyRevision } = getStoredSettings();
+			for (const apiKey of ["pasted", ""]) {
+				panelSaves?.({ settings: { serverUrl: bot.url, apiKey, keyRevision } } as never);
+			}
+			fail();
 			await attempt;
 		} finally {
 			spy.mockRestore();

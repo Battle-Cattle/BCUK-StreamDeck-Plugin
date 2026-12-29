@@ -85,12 +85,25 @@ async function writeBack(attempt = 0): Promise<void> {
 	}
 }
 
+// Every change to the cached key since start, whether the panel or the plugin made it.
+let keyChanges = 0;
+
+/**
+ * How many times the key has changed since start. Unlike `keyRevision` it counts panel saves too.
+ * @returns The count, to compare with an earlier one.
+ */
+export function getKeyChanges(): number {
+	return keyChanges;
+}
+
 /**
  * Caches a delivery of the global settings and tells the listeners.
  * @param raw The settings as stored by Stream Deck.
  */
 function applyGlobalSettings(raw: JsonObject): void {
+	const previousKey = globalSettings.apiKey;
 	globalSettings = readGlobalSettings(raw);
+	if (globalSettings.apiKey !== previousKey) keyChanges++;
 	const { apiKey, loginServerUrl } = globalSettings;
 	if (loginServerUrl !== undefined) loginIssuers.set(apiKey, loginServerUrl);
 	globalSettingsLoaded = true;

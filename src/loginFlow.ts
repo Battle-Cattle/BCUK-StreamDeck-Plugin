@@ -12,7 +12,13 @@ import {
 	startAttempt,
 	withExtra,
 } from "./authState";
-import { type GlobalSettings, getStoredSettings, saveGlobalSettings } from "./globalSettings";
+import {
+	connectionFor,
+	type GlobalSettings,
+	getKeyChanges,
+	getStoredSettings,
+	saveGlobalSettings,
+} from "./globalSettings";
 import { isPlainHttpToRemote, normalizeServerUrl } from "./serverUrl";
 
 /**
@@ -111,7 +117,9 @@ export async function logIn(panel: PanelConnection): Promise<void> {
 	const baseUrl = normalizeServerUrl(panel.serverUrl);
 	const refusal = loginRefusal(baseUrl);
 	if (!baseUrl || refusal) {
-		await send({ event: "authState", status: "loggedOut", message: refusal });
+		// A pasted key stays in use whatever Log in says; a login key for another server is withheld.
+		const inUse = baseUrl !== null && connectionFor(panel.serverUrl, panel.apiKey).apiKey !== "";
+		await send({ event: "authState", status: inUse ? "apiKey" : "loggedOut", message: refusal });
 		return;
 	}
 	const attempt = startAttempt();
@@ -159,7 +167,7 @@ export async function logOut(): Promise<void> {
 	// Forget it before asking the bot, so nothing that happens meanwhile can leave it saved.
 	const clearing = saveGlobalSettings({ serverUrl, apiKey: "" });
 	// Read before the write finishes, so a change made meanwhile isn't counted as this Log out's.
-	const clearedRevision = getStoredSettings().keyRevision;
+	const clearedAt = getKeyChanges();
 	const cleared = await clearing.then(() => true, (err: unknown) => {
 		streamDeck.logger.error(`Couldn't clear the login from the settings: ${String(err)}`);
 		return false;
@@ -169,20 +177,20 @@ export async function logOut(): Promise<void> {
 	await send({ event: "authState", status: "loggedOut", settingsChanged: true }).catch((err: unknown) => {
 		streamDeck.logger.warn(`Couldn't tell the panel about Log out: ${String(err)}`);
 	});
-	await reportLogOut(old, clearedRevision, cleared, await revoking);
+	await reportLogOut(old, clearedAt, cleared, await revoking);
 }
 
 /**
  * Tells the panel how Log out ended, when there's more to say than that it's logged out.
  * @param old The settings from before Log out.
- * @param clearedRevision The key revision Log out left, to tell whether anything has changed it since.
+ * @param clearedAt The key-change count Log out left, to tell whether anything has changed the key since.
  * @param cleared Whether Stream Deck stored the cleared key.
  * @param revoked Whether the bot confirmed the key no longer works.
  * @returns Resolves once any further state is sent.
  */
 async function reportLogOut(
 	old: GlobalSettings,
-	clearedRevision: number | undefined,
+	clearedAt: number,
 	cleared: boolean,
 	revoked: boolean,
 ): Promise<void> {
@@ -190,7 +198,7 @@ async function reportLogOut(
 	const replaced = loginPending() || getStoredSettings().apiKey !== "";
 	let message: string | undefined;
 	const current = getStoredSettings();
-	if (!revoked && !cleared && !replaced && current.keyRevision === clearedRevision) {
+	if (!revoked && !cleared && !replaced && getKeyChanges() === clearedAt) {
 		// Into the current settings, so a Server URL edited meanwhile is kept.
 		await saveGlobalSettings({ ...old, serverUrl: current.serverUrl }).catch(() => {});
 		message = "Couldn't log out: the settings weren't saved and the bot couldn't be reached. Try again.";
