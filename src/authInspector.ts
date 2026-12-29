@@ -136,14 +136,16 @@ async function revokeReplaced(old: GlobalSettings): Promise<string | undefined> 
 }
 
 /**
- * Whether the saved connection was edited since a login started: another Server URL, or another key.
+ * Whether the saved connection was edited since a login started: another key, or the Server URL
+ * changed or cleared.
  * @param baseUrl The bot the login is for.
- * @param startKey The saved key when it started.
+ * @param start The saved settings when it started.
  * @returns True when saving the login's key would override the newer edit.
  */
-function connectionChanged(baseUrl: string, startKey: string): boolean {
+function connectionChanged(baseUrl: string, start: GlobalSettings): boolean {
 	const { serverUrl, apiKey } = getStoredSettings();
-	return apiKey !== startKey || (serverUrl !== "" && normalizeServerUrl(serverUrl) !== baseUrl);
+	// An untouched URL, or one retyped to mean the login's bot, is no change.
+	return apiKey !== start.apiKey || (serverUrl !== start.serverUrl && normalizeServerUrl(serverUrl) !== baseUrl);
 }
 
 /**
@@ -151,11 +153,11 @@ function connectionChanged(baseUrl: string, startKey: string): boolean {
  * and tells the panel.
  * @param baseUrl The bot that issued the key.
  * @param apiKey The new key.
- * @param startKey The saved key when the login started.
+ * @param start The saved settings when the login started.
  * @returns Resolves once the outcome is sent, or dropped for a newer one.
  */
-async function finishLogin(baseUrl: string, apiKey: string, startKey: string): Promise<void> {
-	if (connectionChanged(baseUrl, startKey)) {
+async function finishLogin(baseUrl: string, apiKey: string, start: GlobalSettings): Promise<void> {
+	if (connectionChanged(baseUrl, start)) {
 		void revokeKey(baseUrl, apiKey);
 		const message = "The connection changed while you were logging in, so nothing was saved. Log in again.";
 		await send({ event: "authState", status: "loggedOut", message });
@@ -184,7 +186,7 @@ async function logIn(panel: PanelConnection): Promise<void> {
 	pending?.abort();
 	const attempt = new AbortController();
 	pending = attempt;
-	const startKey = getStoredSettings().apiKey;
+	const start = getStoredSettings();
 	await send({ event: "authState", status: "loggingIn" });
 	try {
 		const apiKey = await loginWithBrowser({
@@ -199,7 +201,7 @@ async function logIn(panel: PanelConnection): Promise<void> {
 			return;
 		}
 		pending = null;
-		await finishLogin(baseUrl, apiKey, startKey);
+		await finishLogin(baseUrl, apiKey, start);
 	} catch (err) {
 		// A newer attempt, or Log out, has taken over the panel.
 		if (attempt.signal.aborted) return;

@@ -110,9 +110,10 @@ describe("log in", () => {
 	});
 
 	it.each([
-		["Server URL", { serverUrl: "https://other.example", apiKey: "" }],
-		["key", { serverUrl: "", apiKey: "pasted" }],
-	])("saves nothing when the %s is edited while waiting for the browser", async (_what, edit) => {
+		["Server URL is edited", { serverUrl: "https://other.example", apiKey: "" }],
+		["Server URL is cleared", { serverUrl: "", apiKey: "" }],
+		["key is edited", { apiKey: "pasted" }],
+	])("saves nothing when the %s while waiting for the browser", async (_what, edit: { serverUrl?: string; apiKey: string }) => {
 		let url = "";
 		vi.mocked(streamDeck.system.openUrl).mockImplementation((opened) => {
 			url = opened;
@@ -120,7 +121,7 @@ describe("log in", () => {
 		});
 		const attempt = panel("logIn");
 		await vi.waitFor(() => expect(url).not.toBe(""));
-		const edited = { ...edit, serverUrl: edit.serverUrl || bot.url };
+		const edited = { serverUrl: bot.url, ...edit };
 
 		await saveGlobalSettings(edited);
 		await bot.browser(url);
