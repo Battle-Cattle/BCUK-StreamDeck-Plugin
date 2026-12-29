@@ -206,7 +206,7 @@ describe("a panel save made from an outdated copy", () => {
 		write.mockClear();
 		for (let i = 0; i < failures; i++) write.mockRejectedValueOnce(new Error("no"));
 		vi.useFakeTimers();
-		let made = 0;
+		let made: number;
 		try {
 			save({ serverUrl: "https://a.example", apiKey: "" });
 			await vi.advanceTimersByTimeAsync(60_000);
