@@ -34,6 +34,7 @@ export interface GlobalSettings extends JsonObject {
 let globalSettings: GlobalSettings = { serverUrl: "", apiKey: "" };
 let globalSettingsLoaded = false;
 const globalSettingsListeners = new Set<() => void>();
+const storedListeners = new Set<(stored: GlobalSettings) => void>();
 let markLoaded: () => void;
 const firstDelivery = new Promise<void>((resolve) => {
 	markLoaded = resolve;
@@ -61,6 +62,25 @@ export function initGlobalSettings(): void {
 // Every login key seen since start, with its issuer: a panel can still send one that has been replaced.
 const loginIssuers = new Map<string, string>();
 
+/**
+ * Registers a callback run each time Stream Deck accepts a write. Until then a change is only in
+ * memory, and a restart would undo it.
+ * @param listener Called with what was stored.
+ */
+export function onSettingsStored(listener: (stored: GlobalSettings) => void): void {
+	storedListeners.add(listener);
+}
+
+/**
+ * Writes settings to Stream Deck and tells the stored listeners.
+ * @param settings The complete settings.
+ * @returns Resolves once Stream Deck has been sent them.
+ */
+async function store(settings: GlobalSettings): Promise<void> {
+	await streamDeck.settings.setGlobalSettings(settings);
+	for (const listener of storedListeners) listener(settings);
+}
+
 // How long to wait before each further attempt to write the settings.
 const WRITE_RETRY_DELAYS_MS = [1000, 5000];
 
@@ -73,7 +93,7 @@ const WRITE_RETRY_DELAYS_MS = [1000, 5000];
  */
 export async function persistSettings(attempt = 0): Promise<void> {
 	try {
-		await streamDeck.settings.setGlobalSettings(globalSettings);
+		await store(globalSettings);
 	} catch (err) {
 		streamDeck.logger.error(`Couldn't save the settings: ${String(err)}`);
 		const delay = WRITE_RETRY_DELAYS_MS[attempt];
@@ -167,7 +187,8 @@ export function getStoredSettings(): GlobalSettings {
 
 /**
  * Caches and writes new settings. Stream Deck doesn't echo the plugin's own save back to it, so the
- * cached copy and the listeners are updated here.
+ * cached copy and the listeners are updated here. A pending key that's chosen again is still a
+ * login's, so it takes back the server that issued it.
  * @param settings The complete settings, except the key revision and pending revocations.
  * @param pending The revocations to keep; the key in use is never one of them.
  * @returns Resolves once Stream Deck has been sent them.
@@ -176,11 +197,13 @@ async function write(settings: GlobalSettings, pending: PendingRevocation[]): Pr
 	const next = { ...settings };
 	const revision = (globalSettings.keyRevision ?? 0) + (next.apiKey === globalSettings.apiKey ? 0 : 1);
 	if (revision > 0) next.keyRevision = revision;
-	const kept = pending.filter((entry) => entry.apiKey !== next.apiKey);
+	const reclaimed = pending.find((entry) => entry.apiKey === next.apiKey);
+	if (reclaimed) next.loginServerUrl = reclaimed.serverUrl;
+	const kept = pending.filter((entry) => entry !== reclaimed && entry.apiKey !== next.apiKey);
 	if (kept.length > 0) next.pendingRevocations = kept;
 	else delete next.pendingRevocations;
 	applyGlobalSettings(next);
-	await streamDeck.settings.setGlobalSettings(next);
+	await store(next);
 }
 
 /**

@@ -9,7 +9,7 @@ import {
 } from "./globalSettings";
 import { asObject, type JsonObject, type JsonValue } from "./json";
 import { logIn, logOut } from "./loginFlow";
-import { isRevoking, onRevocationStatusChanged, revokeNow } from "./revocations";
+import { isRevoking, onRevocationStatusChanged } from "./revocations";
 
 // The panel copies a save has been refused from. A panel counts its own key changes, so a later save
 // from one of these could carry an up-to-date revision while still built on the outdated copy.
@@ -50,8 +50,9 @@ async function saveConnection(panel: PanelConnection, message: JsonObject): Prom
 	});
 	// Read before the write finishes, so a later change isn't passed off as this panel's.
 	const saved = getStoredSettings().keyRevision;
+	// A replaced login is only revoked once the write is stored (see `initRevocations`): until then a
+	// restart would bring it back.
 	await saving.catch(() => void persistSettings());
-	if (apiKey !== old.apiKey) void revokeNow(old.apiKey);
 	await streamDeck.ui.sendToPropertyInspector(
 		stale ? { event: "settingsSaved", stale } : { event: "settingsSaved", keyRevision: saved ?? 0 },
 	);

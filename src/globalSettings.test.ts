@@ -189,6 +189,16 @@ describe("pending revocations", () => {
 		expect(getPendingRevocations()).toEqual([{ serverUrl: "https://a.example", apiKey: "unused" }]);
 	});
 
+	it("keeps a reclaimed key a login, with its issuer", async () => {
+		await clear();
+		await saveGlobalSettings(login);
+		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "" });
+		await saveGlobalSettings({ serverUrl: "https://b.example", apiKey: "one" });
+
+		expect(getStoredSettings()).toMatchObject({ apiKey: "one", loginServerUrl: "https://a.example" });
+		expect(getStoredSettings()).not.toHaveProperty("pendingRevocations");
+	});
+
 	it("never lists the key in use", async () => {
 		await clear();
 		await saveGlobalSettings(login);

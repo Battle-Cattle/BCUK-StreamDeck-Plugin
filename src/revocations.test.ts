@@ -53,6 +53,35 @@ describe("revocations", () => {
 		expect(logged).not.toContain("a.example");
 	});
 
+	it("revokes a key another operation's write stored, leaving a due retry alone", async () => {
+		const { settings, revoke } = await fresh();
+		revoke.mockResolvedValue(false);
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: entry.apiKey, loginServerUrl: entry.serverUrl });
+
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: "pasted" });
+		await vi.advanceTimersByTimeAsync(0);
+		await settings.saveGlobalSettings({ serverUrl: "https://b.example", apiKey: "pasted" });
+
+		expect(revoke).toHaveBeenCalledExactlyOnceWith(entry.serverUrl, entry.apiKey);
+	});
+
+	it("revokes a login a panel replaced only once the write that replaces it is stored", async () => {
+		const { sd, settings, revoke } = await fresh();
+		revoke.mockResolvedValue(true);
+		const { handleAuthMessage } = await import("./authInspector");
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: entry.apiKey, loginServerUrl: entry.serverUrl });
+		const { keyRevision } = settings.getStoredSettings();
+		vi.mocked(sd.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no")).mockRejectedValueOnce(new Error("no"));
+
+		await handleAuthMessage({ event: "saveConnection", serverUrl: entry.serverUrl, apiKey: "pasted", keyRevision });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(revoke).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1_000);
+
+		expect(revoke).toHaveBeenCalledExactlyOnceWith(entry.serverUrl, entry.apiKey);
+		expect(settings.getPendingRevocations()).toEqual([]);
+	});
+
 	it("keeps asking at the longest delay", async () => {
 		const { revocations, revoke } = await fresh();
 		revoke.mockResolvedValue(false);

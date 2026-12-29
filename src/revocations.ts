@@ -4,6 +4,7 @@ import {
 	addPendingRevocation,
 	getPendingRevocations,
 	onGlobalSettingsChanged,
+	onSettingsStored,
 	persistSettings,
 	removePendingRevocation,
 } from "./globalSettings";
@@ -74,6 +75,7 @@ export function revokeNow(apiKey: string): Promise<boolean> {
 	const entry = getPendingRevocations().find((pending) => pending.apiKey === apiKey);
 	if (!entry) return Promise.resolve(true);
 	clearTimeout(timers.get(apiKey));
+	timers.delete(apiKey);
 	const started = attempt(entry.serverUrl, apiKey).finally(() => inFlight.delete(apiKey));
 	inFlight.set(apiKey, started);
 	return started;
@@ -87,7 +89,8 @@ export function revokeNow(apiKey: string): Promise<boolean> {
  */
 export async function discardKey(serverUrl: string, apiKey: string): Promise<boolean> {
 	await addPendingRevocation({ serverUrl, apiKey }).catch(() => void persistSettings());
-	return revokeNow(apiKey);
+	// Storing it may already have had an attempt made and failed.
+	return timers.has(apiKey) ? false : revokeNow(apiKey);
 }
 
 /**
@@ -99,8 +102,9 @@ export function hasUnconfirmedRevocations(): boolean {
 }
 
 /**
- * Retries the revocations left from earlier runs once the settings arrive. Call once, before
- * `streamDeck.connect()`.
+ * Revokes the keys left from earlier runs once the settings arrive, and any key a later write
+ * stores as pending, whichever operation put it there. A key with a retry due keeps its delay. Call
+ * once, before `streamDeck.connect()`.
  */
 export function initRevocations(): void {
 	let resumed = false;
@@ -108,5 +112,10 @@ export function initRevocations(): void {
 		if (resumed) return;
 		resumed = true;
 		for (const { apiKey } of getPendingRevocations()) void revokeNow(apiKey);
+	});
+	onSettingsStored(({ pendingRevocations = [] }) => {
+		for (const { apiKey } of pendingRevocations) {
+			if (!timers.has(apiKey)) void revokeNow(apiKey);
+		}
 	});
 }

@@ -654,15 +654,19 @@ describe("a settings panel's save", () => {
 		expect(getStoredSettings().apiKey).toBe("");
 	});
 
-	it("takes a key pasted into an up-to-date panel, and revokes the login it replaced", async () => {
+	it("takes a key pasted into an up-to-date panel, keeping the replaced login to revoke", async () => {
 		await saveGlobalSettings(loggedIn());
 		const { keyRevision = 0 } = getStoredSettings();
 
 		const reply = await save({ serverUrl: bot.url, apiKey: "pasted", keyRevision });
 
 		expect(reply).toEqual({ event: "settingsSaved", keyRevision: keyRevision + 1 });
-		await vi.waitFor(() => expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "pasted", keyRevision: keyRevision + 1 }));
-		expect(bot.keys.has("new-login")).toBe(false);
+		expect(getStoredSettings()).toEqual({
+			serverUrl: bot.url,
+			apiKey: "pasted",
+			keyRevision: keyRevision + 1,
+			pendingRevocations: [{ serverUrl: bot.url, apiKey: "new-login" }],
+		});
 	});
 
 	it("keeps a login a login when only the Server URL changes", async () => {
@@ -697,8 +701,6 @@ describe("a settings panel's save", () => {
 
 		await send("third", keyRevision, "b");
 		expect(getStoredSettings().apiKey).toBe("third");
-		// Let the replaced login's revocation finish: the next test reuses its name.
-		await vi.waitFor(() => expect(getPendingRevocations()).toEqual([]));
 	});
 
 	it("won't bring back a key while its revocation is out", async () => {
