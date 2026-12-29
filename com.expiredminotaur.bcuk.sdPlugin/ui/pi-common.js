@@ -97,7 +97,8 @@ function handleAuthState(state) {
  */
 function handleSettingsSaved(reply) {
 	if (reply.stale) send("getGlobalSettings");
-	else globals.keyRevision = reply.keyRevision;
+	// A reply to an earlier save mustn't take back the revision a later one has counted.
+	else globals.keyRevision = Math.max(globals.keyRevision || 0, reply.keyRevision);
 }
 
 /**
@@ -225,15 +226,36 @@ function groupByField(items, key) {
 }
 
 /**
- * Shows the stored global settings in the connection fields.
+ * Shows the stored global settings in the connection fields, leaving a field the user has edited
+ * and not yet saved.
  * @param {object} s The stored global settings.
  */
 function applyGlobalSettings(s) {
+	const previous = globals;
 	globals = readGlobalSettings(s);
-	document.getElementById("serverUrl").value = globals.serverUrl;
-	// A login key is never shown.
-	document.getElementById("apiKey").value = globals.loginServerUrl ? "" : globals.apiKey;
+	showField("serverUrl", previous.serverUrl, globals.serverUrl);
+	showField("apiKey", shownKey(previous), shownKey(globals));
 	updateUrlWarning();
+}
+
+/**
+ * What the key field shows for some settings: a login key is never shown.
+ * @param {{apiKey: string, loginServerUrl?: string}} settings The settings.
+ * @returns {string} The pasted key, or an empty string.
+ */
+function shownKey(settings) {
+	return settings.loginServerUrl ? "" : settings.apiKey;
+}
+
+/**
+ * Replaces a field's value, unless it holds an edit that hasn't been saved.
+ * @param {string} id The field's element id.
+ * @param {string} previous What the field held when last read or saved.
+ * @param {string} next What to show.
+ */
+function showField(id, previous, next) {
+	const field = document.getElementById(id);
+	if (field.value.trim() === previous) field.value = next;
 }
 
 /**
@@ -267,9 +289,12 @@ function saveGlobal() {
 	const next = !apiKey && loginServerUrl ? { serverUrl, apiKey: globals.apiKey, loginServerUrl } : { serverUrl, apiKey };
 	// Sent back as read, so the plugin can tell that this copy is out of date.
 	if (keyRevision !== undefined) next.keyRevision = keyRevision;
-	const edited = next.serverUrl !== globals.serverUrl || next.apiKey !== globals.apiKey;
+	const rekeyed = next.apiKey !== globals.apiKey;
+	const edited = rekeyed || next.serverUrl !== globals.serverUrl;
 	globals = next;
 	if (edited) sendToPlugin({ event: "saveConnection", serverUrl, apiKey: next.apiKey, keyRevision });
+	// The plugin counts each key change once, so a second edit before its reply isn't out of date.
+	if (rekeyed) globals.keyRevision = (keyRevision || 0) + 1;
 	updateUrlWarning();
 	return globals;
 }

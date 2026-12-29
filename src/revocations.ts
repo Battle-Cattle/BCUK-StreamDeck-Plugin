@@ -15,6 +15,29 @@ const RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000, 1_800_000] as const;
 const inFlight = new Map<string, Promise<boolean>>();
 const failures = new Map<string, number>();
 const timers = new Map<string, NodeJS.Timeout>();
+const statusListeners = new Set<() => void>();
+
+/**
+ * Registers a callback run after the bot fails to confirm a revocation, or confirms one.
+ * @param listener Called with no arguments; read the state with {@link hasUnconfirmedRevocations}.
+ */
+export function onRevocationStatusChanged(listener: () => void): void {
+	statusListeners.add(listener);
+}
+
+/**
+ * Whether a revocation request for a key is out: using the key again now could leave a dead one saved.
+ * @param apiKey The key to ask about.
+ * @returns True while the bot hasn't answered.
+ */
+export function isRevoking(apiKey: string): boolean {
+	return inFlight.has(apiKey);
+}
+
+/** Runs the status listeners. */
+function statusChanged(): void {
+	for (const listener of statusListeners) listener();
+}
 
 /**
  * Asks the bot once to revoke a pending key, then forgets it or schedules another try.
@@ -28,6 +51,7 @@ async function attempt(serverUrl: string, apiKey: string): Promise<boolean> {
 		failures.delete(apiKey);
 		// If this write fails the key stays stored, and the next start confirms it again.
 		await removePendingRevocation(apiKey).catch(() => void persistSettings());
+		statusChanged();
 		return true;
 	}
 	const count = (failures.get(apiKey) ?? 0) + 1;
@@ -35,6 +59,7 @@ async function attempt(serverUrl: string, apiKey: string): Promise<boolean> {
 	streamDeck.logger.warn("Couldn't revoke a previous login key; it will be tried again.");
 	const delay = RETRY_DELAYS_MS[Math.min(count, RETRY_DELAYS_MS.length) - 1];
 	timers.set(apiKey, setTimeout(() => void revokeNow(apiKey), delay));
+	statusChanged();
 	return false;
 }
 

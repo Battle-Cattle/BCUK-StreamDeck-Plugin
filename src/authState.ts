@@ -33,6 +33,8 @@ export interface PanelConnection {
 let pending: AbortController | null = null;
 // Bumped per state sent, so a slow key check can't overwrite a newer state.
 let latestState = 0;
+// The last state sent, without the revocation notice, to send again when that changes.
+let lastSent: AuthState | undefined;
 
 /**
  * Starts a login attempt, abandoning any earlier one.
@@ -74,6 +76,30 @@ export function loginPending(): boolean {
  */
 export async function send(state: AuthState): Promise<void> {
 	latestState++;
+	lastSent = state;
+	await deliver(state);
+}
+
+/**
+ * Sends the last state again, so an open panel's revocation notice is current. It doesn't count as
+ * a newer state, so a key check still out isn't dropped.
+ * @returns Resolves once sent, or at once if nothing has been sent yet.
+ */
+export async function resendState(): Promise<void> {
+	if (!lastSent) return;
+	// The one-off flags have been acted on already.
+	const state = { ...lastSent };
+	delete state.justLoggedIn;
+	delete state.settingsChanged;
+	await deliver(state);
+}
+
+/**
+ * Hands a state to Stream Deck for the panel, adding the notice while a key is unrevoked.
+ * @param state The state to show.
+ * @returns Resolves once it has been handed over.
+ */
+async function deliver(state: AuthState): Promise<void> {
 	const shown = hasUnconfirmedRevocations() ? withExtra(state, { message: UNREVOKED_NOTICE }) : state;
 	await streamDeck.ui.sendToPropertyInspector({ ...shown });
 }

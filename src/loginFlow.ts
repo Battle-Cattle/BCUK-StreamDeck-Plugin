@@ -42,7 +42,7 @@ async function storeLogin(baseUrl: string, apiKey: string): Promise<GlobalSettin
 		if (current.apiKey === apiKey) {
 			// A Server URL edited while the write was pending is kept.
 			const kept = current.serverUrl === serverUrl ? old.serverUrl : current.serverUrl;
-			await saveGlobalSettings({ ...old, serverUrl: kept }).catch(() => {});
+			await saveGlobalSettings({ ...old, serverUrl: kept }).catch(() => void persistSettings());
 		}
 		// Whatever replaced the new key, here or meanwhile, left it to be revoked.
 		void revokeNow(apiKey);

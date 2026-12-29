@@ -18,6 +18,7 @@ import {
 	removePendingRevocation,
 	saveGlobalSettings,
 } from "./globalSettings";
+import { discardKey, revokeNow } from "./revocations";
 import { startFakeBot } from "./test-utils/fakeBot";
 
 let bot: Awaited<ReturnType<typeof startFakeBot>>;
@@ -163,6 +164,18 @@ describe("log in", () => {
 		await panel("logIn");
 
 		expect(lastState()).toMatchObject({ status: "loggedIn", message: expect.stringContaining("previous login key") });
+	});
+
+	it("writes the restored settings again when that write fails too", async () => {
+		vi.mocked(streamDeck.settings.setGlobalSettings)
+			.mockRejectedValueOnce(new Error("not saved"))
+			.mockRejectedValueOnce(new Error("still not saved"));
+
+		await panel("logIn");
+
+		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
+		// The login, the restore, its retry and the removal of the revoked key.
+		await vi.waitFor(() => expect(streamDeck.settings.setGlobalSettings).toHaveBeenCalledTimes(4));
 	});
 
 	it("revokes the key and keeps the old settings when Stream Deck can't save it", async () => {
@@ -672,6 +685,33 @@ describe("a settings panel's save", () => {
 		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
 	});
 
+	it("won't bring back a key while its revocation is out", async () => {
+		await saveGlobalSettings(loggedIn());
+		const realFetch = fetch;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			await held;
+			return realFetch(input, init);
+		});
+		try {
+			const leaving = panel("logOut");
+			await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+
+			const reply = await save({ serverUrl: bot.url, apiKey: "new-login", keyRevision: getStoredSettings().keyRevision });
+
+			expect(reply).toEqual({ event: "settingsSaved", stale: true });
+			expect(getStoredSettings().apiKey).toBe("");
+			release();
+			await leaving;
+		} finally {
+			release();
+			spy.mockRestore();
+		}
+	});
+
 	it("saves nothing while the settings are unread", async () => {
 		vi.mocked(hasGlobalSettings).mockReturnValueOnce(false);
 
@@ -690,6 +730,33 @@ describe("initAuthInspector", () => {
 		listener({ payload: { event: "getAuthState" } });
 
 		await vi.waitFor(() => expect(states()).toEqual([{ event: "authState", status: "loggedOut" }]));
+	});
+
+	it("updates the panel's notice when a revocation fails, then succeeds", async () => {
+		initAuthInspector();
+		await panel("getAuthState");
+		const spy = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("offline"));
+		try {
+			await discardKey(bot.url, "unused");
+			await vi.waitFor(() => expect(lastState()).toMatchObject({ message: expect.stringContaining("API Keys page") }));
+
+			await revokeNow("unused");
+
+			await vi.waitFor(() => expect(lastState()).toEqual({ event: "authState", status: "loggedOut" }));
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("logs a panel it couldn't update", async () => {
+		initAuthInspector();
+		await panel("getAuthState");
+		vi.mocked(streamDeck.ui.sendToPropertyInspector).mockRejectedValueOnce(new Error("closed"));
+		bot.keys.add("unused");
+
+		await discardKey(bot.url, "unused");
+
+		await vi.waitFor(() => expect(streamDeck.logger.warn).toHaveBeenCalledWith(expect.stringContaining("update the panel")));
 	});
 
 	it("logs a request that fails", async () => {

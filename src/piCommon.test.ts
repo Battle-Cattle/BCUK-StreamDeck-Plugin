@@ -561,12 +561,37 @@ describe("connection section", () => {
 		expect(sent.map((m) => m.event)).toEqual(["getGlobalSettings"]);
 	});
 
+	it("counts its own key change, so a second edit before the reply isn't out of date", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		page.receiveGlobalSettings({ serverUrl: login.serverUrl, apiKey: "old", keyRevision: 3 });
+		for (const apiKey of ["first", "second"]) {
+			el("apiKey").value = apiKey;
+			page.saveGlobal();
+		}
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4 });
+
+		const saves = requests().filter((r) => r?.event === "saveConnection");
+		expect(saves.map((r) => r?.keyRevision)).toEqual([3, 4]);
+		expect(page.saveGlobal().keyRevision).toBe(5);
+	});
+
+	it("keeps an unsaved edit when the settings are read again", () => {
+		const { pi: page, el } = loadConnectionPage();
+		page.receiveGlobalSettings({ serverUrl: "https://a.example", apiKey: "old" });
+		el("serverUrl").value = "https://typing.example";
+
+		page.receiveGlobalSettings({ serverUrl: "https://b.example", apiKey: "new" });
+
+		expect(el("serverUrl").value).toBe("https://typing.example");
+		expect(el("apiKey").value).toBe("new");
+	});
+
 	it("replaces a login key with one typed into the field", () => {
 		const { pi: page, el } = loadConnectionPage();
 		page.receiveGlobalSettings(login);
 		el("apiKey").value = " pasted ";
 
-		expect({ ...page.saveGlobal() }).toEqual({ serverUrl: login.serverUrl, apiKey: "pasted" });
+		expect({ ...page.saveGlobal() }).toEqual({ serverUrl: login.serverUrl, apiKey: "pasted", keyRevision: 1 });
 	});
 
 	it("checks the login again when a field is edited", () => {

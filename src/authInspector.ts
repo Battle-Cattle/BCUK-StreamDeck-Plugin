@@ -1,5 +1,5 @@
 import streamDeck from "@elgato/streamdeck";
-import { type PanelConnection, send, sendCurrentState } from "./authState";
+import { type PanelConnection, resendState, send, sendCurrentState } from "./authState";
 import {
 	getStoredSettings,
 	hasGlobalSettings,
@@ -9,18 +9,20 @@ import {
 } from "./globalSettings";
 import { asObject, type JsonObject, type JsonValue } from "./json";
 import { logIn, logOut } from "./loginFlow";
-import { revokeNow } from "./revocations";
+import { isRevoking, onRevocationStatusChanged, revokeNow } from "./revocations";
 
 /**
  * Saves a settings panel's Server URL and key. A panel whose copy predates a key change (a Log in
- * or Log out, say) would undo it, so only its Server URL is taken and it's told to read again.
+ * or Log out, say) would undo it, so only its Server URL is taken and it's told to read again. So is
+ * one choosing a key whose revocation request is out, which may be dead by the time it answers.
  * @param panel The panel's form values.
  * @param keyRevision The key revision the panel last read, if any.
  * @returns Resolves once saved and the panel is told.
  */
 async function saveConnection(panel: PanelConnection, keyRevision: unknown): Promise<void> {
 	const old = getStoredSettings();
-	const stale = (typeof keyRevision === "number" ? keyRevision : 0) < (old.keyRevision ?? 0);
+	const outdated = (typeof keyRevision === "number" ? keyRevision : 0) < (old.keyRevision ?? 0);
+	const stale = outdated || isRevoking(panel.apiKey);
 	const apiKey = stale ? old.apiKey : panel.apiKey;
 	const saving = saveGlobalSettings({
 		serverUrl: panel.serverUrl.trim(),
@@ -77,6 +79,11 @@ export async function handleAuthMessage(payload: JsonValue): Promise<void> {
  * Starts answering settings panels' connection and login messages. Call once, before `streamDeck.connect()`.
  */
 export function initAuthInspector(): void {
+	onRevocationStatusChanged(() => {
+		resendState().catch((err: unknown) => {
+			streamDeck.logger.warn(`Couldn't update the panel: ${String(err)}`);
+		});
+	});
 	streamDeck.ui.onSendToPlugin((ev) => {
 		handleAuthMessage(ev.payload).catch((err: unknown) => {
 			streamDeck.logger.error(`Panel request failed: ${String(err)}`);
