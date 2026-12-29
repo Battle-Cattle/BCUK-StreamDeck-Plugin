@@ -78,6 +78,14 @@ describe("startLoopbackCallback", () => {
 		await expect(start(AbortSignal.abort())).rejects.toThrow();
 	});
 
+	it("gives up on an abort that arrives while the port is opening", async () => {
+		const controller = new AbortController();
+		const starting = start(controller.signal);
+		controller.abort();
+
+		await expect(starting).rejects.toThrow();
+	});
+
 	it("stops listening once closed", async () => {
 		const { redirectUri, close } = await start();
 		close();

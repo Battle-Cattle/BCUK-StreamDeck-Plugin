@@ -16,6 +16,9 @@ const REQUEST_TIMEOUT_MS = 20_000;
  */
 export const QUICK_KEY_PRESS_TIMEOUT_MS = 5_000;
 
+/** What a call reports for a key the bot says has expired. */
+export const KEY_EXPIRED_MESSAGE = "This key has expired — log in again";
+
 type ApiFailure = Extract<ApiResult<never>, { ok: false }>;
 
 /**
@@ -165,7 +168,7 @@ function errorMessage(status: number, body: unknown): string {
  * @returns The message to show and log.
  */
 function describeBotError(error: string, permission: unknown): string {
-	if (error === "key_expired") return "This key has expired — log in again";
+	if (error === "key_expired") return KEY_EXPIRED_MESSAGE;
 	if (error !== "missing_permission") return error;
 	const name = typeof permission === "string" ? `the ${permission} permission` : "a permission it needs";
 	return `This key lacks ${name} — log in again, or change it on the API Keys page`;

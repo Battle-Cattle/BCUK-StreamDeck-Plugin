@@ -87,6 +87,16 @@ describe("revokeKey", () => {
 		await expect(revokeKey(bot.url, "k")).resolves.toBe(true);
 	});
 
+	it.each([
+		[new Response("<html>Sign in</html>", { status: 401 }), false],
+		[Response.json({ ok: false, error: "key_expired" }, { status: 401 }), true],
+	])("counts a 401 only when it is the bot's own (%#)", async (response, revoked) => {
+		const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response);
+
+		await expect(revokeKey(bot.url, "k")).resolves.toBe(revoked);
+		spy.mockRestore();
+	});
+
 	it("is false when the bot can't be reached", async () => {
 		bot.close();
 

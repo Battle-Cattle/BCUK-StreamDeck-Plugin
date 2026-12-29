@@ -109,6 +109,36 @@ describe("log in", () => {
 		spy.mockRestore();
 	});
 
+	it.each([
+		["Server URL", { serverUrl: "https://other.example", apiKey: "" }],
+		["key", { serverUrl: "", apiKey: "pasted" }],
+	])("saves nothing when the %s is edited while waiting for the browser", async (_what, edit) => {
+		let url = "";
+		vi.mocked(streamDeck.system.openUrl).mockImplementation((opened) => {
+			url = opened;
+			return Promise.resolve();
+		});
+		const attempt = panel("logIn");
+		await vi.waitFor(() => expect(url).not.toBe(""));
+		const edited = { ...edit, serverUrl: edit.serverUrl || bot.url };
+
+		await saveGlobalSettings(edited);
+		await bot.browser(url);
+		await attempt;
+
+		expect(getStoredSettings()).toEqual(edited);
+		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("nothing was saved") });
+		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
+	});
+
+	it("says so when the key it replaces can't be revoked", async () => {
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "old", loginServerUrl: "http://127.0.0.1:1" });
+
+		await panel("logIn");
+
+		expect(lastState()).toMatchObject({ status: "loggedIn", message: expect.stringContaining("previous key") });
+	});
+
 	it("asks for a Server URL first", async () => {
 		await panel("logIn", "  ");
 
@@ -142,7 +172,7 @@ describe("log out", () => {
 
 		expect(bot.keys.size).toBe(0);
 		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "" });
-		expect(lastState()).toEqual({ event: "authState", status: "loggedOut" });
+		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", settingsChanged: true });
 	});
 
 	it("clears it even when the bot can't be reached, and says it may still be listed", async () => {
@@ -152,6 +182,29 @@ describe("log out", () => {
 
 		expect(getStoredSettings().apiKey).toBe("");
 		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("API Keys page") });
+	});
+
+	it("shows a key that arrived while the bot was answering, not a logout", async () => {
+		const realFetch = fetch;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+			if (String(input).endsWith("/token/revoke")) await held;
+			return realFetch(input, init);
+		});
+		const leaving = panel("logOut");
+		await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+		bot.keys.add("newer");
+
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "newer", loginServerUrl: bot.url });
+		release();
+		await leaving;
+
+		expect(getStoredSettings().apiKey).toBe("newer");
+		expect(lastState()).toEqual({ event: "authState", status: "loggedIn", name: "Sam" });
+		spy.mockRestore();
 	});
 
 	it("leaves a pasted key alone", async () => {

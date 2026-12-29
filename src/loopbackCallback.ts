@@ -91,6 +91,11 @@ export async function startLoopbackCallback(state: string, signal: AbortSignal, 
 		server.once("error", reject);
 		server.listen(0, "127.0.0.1", resolve);
 	});
+	// An abort while the port was being opened fires no event for a listener added afterwards.
+	if (signal.aborted) {
+		server.close();
+		signal.throwIfAborted();
+	}
 
 	const timer = setTimeout(() => settle.reject(new Error("Timed out waiting for the browser")), timeoutMs);
 	const abort = () => settle.reject(new Error("Login abandoned"));

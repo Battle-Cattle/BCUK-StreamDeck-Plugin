@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { createContext, runInContext } from "node:vm";
+import { type Context, createContext, runInContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
 import { globalSettingsCases, loopbackHostCases } from "./test-utils/globalSettingsCases";
@@ -484,7 +484,7 @@ type ConnectionPage = CatalogPage & {
 // Loads pi-connection.js and pi-common.js into one page, as the HTML pages do, with an open socket.
 function loadConnectionPage() {
 	const ids = ["connection", "serverUrl", "apiKey", "urlWarning", "authBtn", "authStatus", "apiKeySection", "refreshBtn"];
-	const elements = Object.fromEntries(ids.map((id) => [id, Object.assign(fakeElement(), { open: false, click: vi.fn() })]));
+	const elements = Object.fromEntries(ids.map((id) => [id, Object.assign(fakeElement(), { open: false })]));
 	const sent: Array<{ event: string; payload?: Record<string, unknown> }> = [];
 	const context = createContext({ document: { getElementById: (id: string) => elements[id] ?? null }, URL, WebSocket: { OPEN: 1 } });
 	for (const name of ["pi-connection.js", "pi-common.js"]) {
@@ -561,17 +561,32 @@ describe("connection section", () => {
 		el("authBtn").listeners.click!();
 
 		expect(sent.map((m) => m.payload?.event ?? m.event)).toEqual([
-			"setGlobalSettings", "logIn", "getGlobalSettings", "setGlobalSettings", "logOut",
+			"setGlobalSettings", "logIn", "setGlobalSettings", "logOut",
 		]);
 	});
 
-	it("waits for the new settings before reloading the list after a login", () => {
-		const { pi: page, el } = loadConnectionPage();
+	it("reads the settings again only when the plugin changed them, leaving an edit alone", () => {
+		const { pi: page, sent } = loadConnectionPage();
+
+		page.handlePluginMessage({ event: "authState", status: "loggedIn" });
+		expect(sent).toEqual([]);
+		page.handlePluginMessage({ event: "authState", status: "loggedOut", settingsChanged: true });
+
+		expect(sent.map((m) => m.event)).toEqual(["getGlobalSettings"]);
+	});
+
+	it("reloads the list after a login once the new settings arrive, even with Refresh disabled", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		runInContext(
+			'setupCatalogPage({ selectId: "refreshBtn", refreshEvent: "refreshCommands", noun: "commands" });',
+			page as unknown as Context,
+		);
+		el("refreshBtn").disabled = true;
 
 		page.handlePluginMessage({ event: "authState", status: "loggedIn", justLoggedIn: true });
-		expect((el("refreshBtn") as unknown as { click: () => void }).click).not.toHaveBeenCalled();
+		expect(requests()).toEqual([]);
 		page.receiveGlobalSettings(login);
 
-		expect((el("refreshBtn") as unknown as { click: () => void }).click).toHaveBeenCalledOnce();
+		expect(requests()).toContainEqual({ event: "refreshCommands", serverUrl: login.serverUrl, apiKey: "secret" });
 	});
 });

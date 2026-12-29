@@ -16,6 +16,8 @@ let catalogMessageHandler = null;
 let authAsked = false;
 // Set after a login, so the page's list reloads once the new key has arrived.
 let refreshAfterSettings = false;
+// Refetches the page's list, set by setupCatalogPage on a page that has one.
+let reloadCatalog = null;
 // The pending timer that clears a success status, so a newer status can cancel it.
 let statusTimer = null;
 
@@ -63,8 +65,8 @@ function receiveGlobalSettings(settings) {
 	}
 	if (refreshAfterSettings) {
 		refreshAfterSettings = false;
-		const button = document.getElementById("refreshBtn");
-		if (button) button.click();
+		// Not a click on Refresh, which is disabled while an earlier fetch is still out.
+		if (reloadCatalog) reloadCatalog();
 	}
 }
 
@@ -77,14 +79,15 @@ function sendAuthRequest(event) {
 }
 
 /**
- * Shows the plugin's login state. After one, asks for the settings again: the plugin has changed
- * the key, and saving this page's old copy would undo that.
+ * Shows the plugin's login state. When the plugin has changed the saved settings, asks for them
+ * again, as saving this page's old copy would undo that. Otherwise the form is left alone, so an
+ * edit in progress isn't replaced.
  * @param {object} state The plugin's authState message.
  */
 function handleAuthState(state) {
 	if (typeof showAuthState === "function") showAuthState(state);
 	if (state.justLoggedIn) refreshAfterSettings = true;
-	if (state.status !== "loggingIn") send("getGlobalSettings");
+	if (state.justLoggedIn || state.settingsChanged) send("getGlobalSettings");
 }
 
 /**
@@ -152,13 +155,16 @@ function setupCatalogPage(options) {
 		refreshButton.disabled = false;
 	};
 
-	refreshButton.addEventListener("click", () => {
+	/** Saves the form and asks the plugin for the list again. */
+	const reload = () => {
 		setStatus(`Fetching ${options.noun}…`);
 		refreshButton.disabled = true;
 		// Save first, and pass the fields along, so the plugin uses exactly what's in the form.
 		const { serverUrl, apiKey } = saveGlobal();
 		sendToPlugin({ event: options.refreshEvent, serverUrl, apiKey });
-	});
+	};
+	refreshButton.addEventListener("click", reload);
+	reloadCatalog = reload;
 
 	return {
 		isLoaded: () => loaded,

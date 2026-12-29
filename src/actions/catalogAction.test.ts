@@ -3,8 +3,10 @@ import { streamDeckModuleMock } from "../test-utils/streamdeckMock";
 import { catalogMock, fakeEvent } from "../test-utils/actionMocks";
 
 vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
+vi.mock("../globalSettings", async () => (await import("../test-utils/actionMocks")).globalSettingsModuleMock());
 
 import streamDeck from "@elgato/streamdeck";
+import { hasGlobalSettings } from "../globalSettings";
 import type { InspectorCatalog } from "../inspectorCatalog";
 import { CatalogAction } from "./catalogAction";
 
@@ -45,6 +47,17 @@ describe("CatalogAction", () => {
 	it.each([["null", null], ["missing", undefined], ["an array", ["refreshThings"]], ["a string", "refreshThings"]])("ignores a message whose payload is %s", async (_name, payload) => {
 		await expect(new TestAction(catalog as never).onSendToPlugin(fakeEvent(payload))).resolves.toBeUndefined();
 		expect(catalog.refresh).not.toHaveBeenCalled();
+	});
+
+	it("ignores a refresh when the saved settings couldn't be read, so no login key is misdirected", async () => {
+		vi.mocked(hasGlobalSettings).mockReturnValueOnce(false);
+
+		await new TestAction(catalog as never).onSendToPlugin(
+			fakeEvent({ event: "refreshThings", serverUrl: "https://bot.example", apiKey: "k" }),
+		);
+
+		expect(catalog.refresh).not.toHaveBeenCalled();
+		expect(streamDeck.logger.warn).toHaveBeenCalledWith(expect.stringContaining("couldn't be read"));
 	});
 
 	it("ignores any other inspector message", async () => {

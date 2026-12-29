@@ -1,7 +1,13 @@
 import { hostname } from "node:os";
 import streamDeck from "@elgato/streamdeck";
 import { checkKey, type KeyCheck, loginWithBrowser, revokeKey } from "./appLogin";
-import { connectionFor, getStoredSettings, saveGlobalSettings, whenGlobalSettingsLoaded } from "./globalSettings";
+import {
+	connectionFor,
+	type GlobalSettings,
+	getStoredSettings,
+	saveGlobalSettings,
+	whenGlobalSettingsLoaded,
+} from "./globalSettings";
 import { asObject, type JsonValue } from "./json";
 import { normalizeServerUrl } from "./serverUrl";
 
@@ -16,6 +22,8 @@ export type AuthState = {
 	message?: string;
 	/** Set on the state that completes a login, so the panel reloads its list. */
 	justLoggedIn?: boolean;
+	/** Set when the plugin has just changed the saved settings, so the panel reads them again. */
+	settingsChanged?: boolean;
 };
 
 /** The settings panel's form values that come with each request. */
@@ -28,6 +36,14 @@ interface PanelConnection {
 let pending: AbortController | null = null;
 // Bumped per state sent, so a slow key check can't overwrite a newer state.
 let latestState = 0;
+
+/**
+ * Whether a login is waiting on the browser; one can start while another request is being handled.
+ * @returns True while one is.
+ */
+function loginPending(): boolean {
+	return pending !== null;
+}
 
 /**
  * Sends the state to the open settings panel; does nothing visible if it has been closed.
@@ -55,41 +71,101 @@ function checkedState(status: "loggedIn" | "apiKey", check: KeyCheck): AuthState
 	return { event: "authState", status: "loggedOut", message };
 }
 
+/** What an operation adds to the state it reports. */
+type StateExtra = Pick<AuthState, "message" | "justLoggedIn" | "settingsChanged">;
+
+/**
+ * Adds an operation's notice and flags to a state, keeping the state's own message.
+ * @param state The state.
+ * @param extra What to add.
+ * @returns The combined state.
+ */
+function withExtra(state: AuthState, extra: StateExtra): AuthState {
+	const message = [state.message, extra.message].filter(Boolean).join(" ");
+	return { ...state, ...extra, message: message || undefined };
+}
+
 /**
  * Tells the settings panel whether it's logged in, asking the bot who the key belongs to.
  * @param panel The panel's Server URL and pasted key.
+ * @param extra Added to the state: a notice to show after any problem, and `settingsChanged`.
  * @returns Resolves once the state is sent, or dropped for a newer one.
  */
-async function sendCurrentState(panel: PanelConnection): Promise<void> {
+async function sendCurrentState(panel: PanelConnection, extra: StateExtra = {}): Promise<void> {
 	if (pending) {
-		await send({ event: "authState", status: "loggingIn" });
+		await send(withExtra({ event: "authState", status: "loggingIn" }, extra));
 		return;
 	}
 	const stored = getStoredSettings();
 	const { apiKey } = connectionFor(panel.serverUrl, panel.apiKey);
 	const baseUrl = normalizeServerUrl(panel.serverUrl);
 	if (!baseUrl || !apiKey) {
-		await send({ event: "authState", status: "loggedOut" });
+		await send(withExtra({ event: "authState", status: "loggedOut" }, extra));
 		return;
 	}
 	const request = ++latestState;
 	const check = await checkKey(baseUrl, apiKey);
 	if (request !== latestState) return;
 	const fromLogin = apiKey === stored.apiKey && stored.loginServerUrl !== undefined;
-	await send(checkedState(fromLogin ? "loggedIn" : "apiKey", check));
+	await send(withExtra(checkedState(fromLogin ? "loggedIn" : "apiKey", check), extra));
 }
 
 /**
- * Saves a new login key, then revokes the login key it replaces. A pasted key is left alone, as
- * other computers may be using it.
+ * Saves a new login key.
  * @param baseUrl The bot that issued the key.
  * @param apiKey The new key.
- * @returns Resolves once the key is saved.
+ * @returns The settings it replaced.
  */
-async function storeLogin(baseUrl: string, apiKey: string): Promise<void> {
+async function storeLogin(baseUrl: string, apiKey: string): Promise<GlobalSettings> {
 	const old = getStoredSettings();
 	await saveGlobalSettings({ serverUrl: old.serverUrl || baseUrl, apiKey, loginServerUrl: baseUrl });
-	if (old.loginServerUrl && old.apiKey) void revokeKey(old.loginServerUrl, old.apiKey);
+	return old;
+}
+
+/**
+ * Revokes the login key a new login replaced. A pasted key is left alone, as other computers may
+ * be using it.
+ * @param old The settings from before the login.
+ * @returns A notice when the old key may still work, otherwise undefined.
+ */
+async function revokeReplaced(old: GlobalSettings): Promise<string | undefined> {
+	if (!old.loginServerUrl || !old.apiKey || await revokeKey(old.loginServerUrl, old.apiKey)) return undefined;
+	streamDeck.logger.warn("Couldn't revoke the key the new login replaced.");
+	return "Your previous key couldn't be revoked: it may still be listed on that server's API Keys page.";
+}
+
+/**
+ * Whether the saved connection was edited since a login started: another Server URL, or another key.
+ * @param baseUrl The bot the login is for.
+ * @param startKey The saved key when it started.
+ * @returns True when saving the login's key would override the newer edit.
+ */
+function connectionChanged(baseUrl: string, startKey: string): boolean {
+	const { serverUrl, apiKey } = getStoredSettings();
+	return apiKey !== startKey || (serverUrl !== "" && normalizeServerUrl(serverUrl) !== baseUrl);
+}
+
+/**
+ * Saves the key a login ended with, or revokes it unsaved if the connection was edited meanwhile,
+ * and tells the panel.
+ * @param baseUrl The bot that issued the key.
+ * @param apiKey The new key.
+ * @param startKey The saved key when the login started.
+ * @returns Resolves once the outcome is sent, or dropped for a newer one.
+ */
+async function finishLogin(baseUrl: string, apiKey: string, startKey: string): Promise<void> {
+	if (connectionChanged(baseUrl, startKey)) {
+		void revokeKey(baseUrl, apiKey);
+		const message = "The connection changed while you were logging in, so nothing was saved. Log in again.";
+		await send({ event: "authState", status: "loggedOut", message });
+		return;
+	}
+	const old = await storeLogin(baseUrl, apiKey);
+	const request = ++latestState;
+	const [check, notice] = await Promise.all([checkKey(baseUrl, apiKey), revokeReplaced(old)]);
+	// Log out, or another Log in, may have happened while the bot was answering.
+	if (request !== latestState) return;
+	await send(withExtra(checkedState("loggedIn", check), { message: notice, justLoggedIn: true }));
 }
 
 /**
@@ -107,6 +183,7 @@ async function logIn(panel: PanelConnection): Promise<void> {
 	pending?.abort();
 	const attempt = new AbortController();
 	pending = attempt;
+	const startKey = getStoredSettings().apiKey;
 	await send({ event: "authState", status: "loggingIn" });
 	try {
 		const apiKey = await loginWithBrowser({
@@ -121,11 +198,7 @@ async function logIn(panel: PanelConnection): Promise<void> {
 			return;
 		}
 		pending = null;
-		await storeLogin(baseUrl, apiKey);
-		const request = ++latestState;
-		const check = await checkKey(baseUrl, apiKey);
-		// Log out, or another Log in, may have happened while the bot was answering.
-		if (request === latestState) await send({ ...checkedState("loggedIn", check), justLoggedIn: true });
+		await finishLogin(baseUrl, apiKey, startKey);
 	} catch (err) {
 		// A newer attempt, or Log out, has taken over the panel.
 		if (attempt.signal.aborted) return;
@@ -149,11 +222,15 @@ async function logOut(): Promise<void> {
 		return;
 	}
 	const revoked = await revokeKey(loginServerUrl, apiKey);
-	const now = getStoredSettings();
-	// A key pasted or issued while the revoke was in flight stays.
-	if (now.apiKey === apiKey) await saveGlobalSettings({ serverUrl: now.serverUrl, apiKey: "" });
 	const message = revoked ? undefined : "Logged out here, but the bot couldn't be reached: the key may still be listed on the API Keys page.";
-	await send({ event: "authState", status: "loggedOut", message });
+	const now = getStoredSettings();
+	// A login or a pasted key that arrived while the bot was answering stays, and is what's shown.
+	if (loginPending() || (now.apiKey && now.apiKey !== apiKey)) {
+		await sendCurrentState(now, { message });
+		return;
+	}
+	await saveGlobalSettings({ serverUrl: now.serverUrl, apiKey: "" });
+	await send({ event: "authState", status: "loggedOut", message, settingsChanged: true });
 }
 
 /**

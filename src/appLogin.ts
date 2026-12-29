@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { botFetch } from "./apiClient";
+import { botFetch, KEY_EXPIRED_MESSAGE } from "./apiClient";
 import { startLoopbackCallback } from "./loopbackCallback";
 
 /** What a Stream Deck key may do. `companion.events` is deliberately never asked for. */
@@ -121,14 +121,15 @@ export async function loginWithBrowser(request: LoginRequest): Promise<string> {
  * @param baseUrl The bot's base URL.
  * @param apiKey The key, which authenticates its own revocation.
  * @returns True once the key no longer works (the bot refusing it already counts); false if that
- *   couldn't be confirmed.
+ *   couldn't be confirmed, including a 401 that didn't come from the bot (e.g. a proxy's page).
  */
 export async function revokeKey(baseUrl: string, apiKey: string): Promise<boolean> {
 	const result = await botFetch(`${baseUrl}/api/companion/token/revoke`, {
 		method: "POST",
 		headers: { Authorization: `Bearer ${apiKey}` },
 	}, 10_000);
-	return result.ok || result.status === 401;
+	if (result.ok) return true;
+	return result.status === 401 && (result.error === "Unauthorized" || result.error === KEY_EXPIRED_MESSAGE);
 }
 
 /**
