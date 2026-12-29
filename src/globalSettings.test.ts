@@ -4,7 +4,7 @@ import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
 vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
 
 import streamDeck from "@elgato/streamdeck";
-import { initGlobalSettings, readGlobalSettings } from "./globalSettings";
+import { connectionFor, getStoredSettings, initGlobalSettings, readGlobalSettings, saveGlobalSettings } from "./globalSettings";
 
 describe("readGlobalSettings", () => {
 	it("reads a saved Server URL and API key", () => {
@@ -127,5 +127,96 @@ describe("initGlobalSettings's initial request", () => {
 		vi.mocked(sd.settings.getGlobalSettings).mockRejectedValueOnce(new Error("socket closed"));
 		api.initGlobalSettings();
 		await vi.waitFor(() => expect(sd.logger.error).toHaveBeenCalledWith(expect.stringContaining("socket closed")));
+	});
+});
+
+describe("connectionFor", () => {
+	it("withholds a login key from any server but its issuer, and passes other keys", async () => {
+		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "login", loginServerUrl: "https://a.example" });
+
+		expect(connectionFor("a.example/", "login").apiKey).toBe("login");
+		expect(connectionFor("https://b.example", "login").apiKey).toBe("");
+		expect(connectionFor("https://b.example", "pasted").apiKey).toBe("pasted");
+	});
+
+	it("still withholds a login key that another has replaced", async () => {
+		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "first", loginServerUrl: "https://a.example" });
+		await saveGlobalSettings({ serverUrl: "https://b.example", apiKey: "second", loginServerUrl: "https://b.example" });
+
+		expect(connectionFor("https://b.example", "first").apiKey).toBe("");
+		expect(connectionFor("https://a.example", "first").apiKey).toBe("first");
+	});
+});
+
+describe("a panel save made from an outdated copy", () => {
+	/** Starts tracking and returns what Stream Deck calls when a panel saves. */
+	const panelSaves = () => {
+		initGlobalSettings();
+		const call = vi.mocked(streamDeck.settings.onDidReceiveGlobalSettings).mock.calls.at(-1);
+		if (!call) throw new Error("No listener registered");
+		const listener = call[0] as (ev: { settings: Record<string, unknown> }) => void;
+		return (settings: Record<string, unknown>) => listener({ settings });
+	};
+	const loggedIn = { serverUrl: "https://a.example", apiKey: "new-login", loginServerUrl: "https://a.example" };
+
+	it.each([
+		["no key, from before the first login", { apiKey: "" }],
+		["a pasted key that login replaced", { apiKey: "pasted" }],
+		["the login key that was replaced", { apiKey: "old-login", loginServerUrl: "https://a.example", keyRevision: 1 }],
+	])("keeps the login and takes the Server URL when it carries %s", async (_what, outdated) => {
+		const save = panelSaves();
+		await saveGlobalSettings({ ...loggedIn, apiKey: "old-login" });
+		await saveGlobalSettings(loggedIn);
+		const { keyRevision } = getStoredSettings();
+
+		save({ ...outdated, serverUrl: "https://b.example" });
+
+		expect(getStoredSettings()).toEqual({ ...loggedIn, serverUrl: "https://b.example", keyRevision });
+		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
+	});
+
+	it("doesn't bring a logged-out key back", async () => {
+		const save = panelSaves();
+		await saveGlobalSettings(loggedIn);
+		const before = getStoredSettings();
+		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "" });
+
+		save(before);
+
+		expect(getStoredSettings().apiKey).toBe("");
+	});
+
+	it("takes a key pasted into an up-to-date panel", async () => {
+		const save = panelSaves();
+		await saveGlobalSettings(loggedIn);
+		const { keyRevision } = getStoredSettings();
+
+		save({ serverUrl: "https://a.example", apiKey: "pasted", keyRevision });
+
+		expect(getStoredSettings()).toEqual({ serverUrl: "https://a.example", apiKey: "pasted", keyRevision });
+	});
+
+	it.each([
+		["until one succeeds", 1, 2],
+		["a limited number of times", 5, 3],
+	])("retries a correction Stream Deck rejects %s", async (_what, failures, writes) => {
+		const save = panelSaves();
+		await saveGlobalSettings(loggedIn);
+		const write = vi.mocked(streamDeck.settings.setGlobalSettings);
+		write.mockClear();
+		for (let i = 0; i < failures; i++) write.mockRejectedValueOnce(new Error("no"));
+		vi.useFakeTimers();
+		let made: number;
+		try {
+			save({ serverUrl: "https://a.example", apiKey: "" });
+			await vi.advanceTimersByTimeAsync(60_000);
+			made = write.mock.calls.length;
+		} finally {
+			vi.useRealTimers();
+			write.mockReset(); // Drops any rejections left unused.
+		}
+
+		expect(made).toBe(writes);
+		expect(streamDeck.logger.error).toHaveBeenCalledWith(expect.stringContaining("restore the login"));
 	});
 });

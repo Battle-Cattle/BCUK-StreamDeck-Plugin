@@ -7,7 +7,7 @@ export interface GlobalSettingsCase {
 	/** The global settings as Stream Deck stored them. */
 	raw: JsonObject;
 	/** The Server URL and API key both implementations must return. */
-	expected: { serverUrl: string; apiKey: string };
+	expected: { serverUrl: string; apiKey: string; loginServerUrl?: string };
 }
 
 /**
@@ -20,6 +20,11 @@ export const globalSettingsCases: GlobalSettingsCase[] = [
 		name: "a saved serverUrl and API key",
 		raw: { serverUrl: "https://a.example", apiKey: "k" },
 		expected: { serverUrl: "https://a.example", apiKey: "k" },
+	},
+	{
+		name: "a login key keeps the server that issued it",
+		raw: { serverUrl: "https://a.example", apiKey: "k", loginServerUrl: "https://a.example" },
+		expected: { serverUrl: "https://a.example", apiKey: "k", loginServerUrl: "https://a.example" },
 	},
 	{
 		name: "a saved serverUrl is trimmed",

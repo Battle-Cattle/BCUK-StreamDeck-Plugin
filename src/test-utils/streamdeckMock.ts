@@ -8,8 +8,12 @@ import { vi } from "vitest";
 export function streamDeckModuleMock() {
 	const streamDeck = {
 		logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-		settings: { onDidReceiveGlobalSettings: vi.fn(), getGlobalSettings: vi.fn(() => Promise.resolve({})) },
-		ui: { sendToPropertyInspector: vi.fn() },
+		settings: {
+			onDidReceiveGlobalSettings: vi.fn(), getGlobalSettings: vi.fn(() => Promise.resolve({})),
+			setGlobalSettings: vi.fn(() => Promise.resolve()),
+		},
+		ui: { sendToPropertyInspector: vi.fn(() => Promise.resolve()), onSendToPlugin: vi.fn() },
+		system: { openUrl: vi.fn(() => Promise.resolve()) },
 		actions: { registerAction: vi.fn() },
 		connect: vi.fn(() => Promise.resolve()),
 	};

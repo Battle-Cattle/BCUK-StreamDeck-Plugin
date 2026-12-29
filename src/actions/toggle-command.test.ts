@@ -3,6 +3,7 @@ import { streamDeckModuleMock } from "../test-utils/streamdeckMock";
 import { type CatalogSpy, fakeAction, fakeEvent } from "../test-utils/actionMocks";
 
 vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
+vi.mock("../globalSettings", async () => (await import("../test-utils/actionMocks")).globalSettingsModuleMock());
 vi.mock("../advancedCommandKeys", () => ({ toggleCommand: vi.fn(), syncToggleState: vi.fn(), triggerCommand: vi.fn(), forgetKey: vi.fn() }));
 const catalogs = vi.hoisted(() => ({ instances: [] as CatalogSpy[] }));
 vi.mock("./advancedCommandCatalog", async () => {

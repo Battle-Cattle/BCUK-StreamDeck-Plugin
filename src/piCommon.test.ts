@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { createContext, runInContext } from "node:vm";
+import { type Context, createContext, runInContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
 import { globalSettingsCases, loopbackHostCases } from "./test-utils/globalSettingsCases";
@@ -473,5 +473,139 @@ describe("Play SFX page", () => {
 		el("command").listeners.change?.();
 
 		expect(saved()).toEqual([{ command: "!boo" }]);
+	});
+});
+
+type ConnectionPage = CatalogPage & {
+	receiveGlobalSettings: (settings: Record<string, unknown>) => void;
+	saveGlobal: () => Record<string, unknown>;
+};
+
+// Loads pi-connection.js and pi-common.js into one page, as the HTML pages do, with an open socket.
+function loadConnectionPage() {
+	const ids = ["connection", "serverUrl", "apiKey", "urlWarning", "authBtn", "authStatus", "apiKeySection", "refreshBtn"];
+	const elements = Object.fromEntries(ids.map((id) => [id, Object.assign(fakeElement(), { open: false })]));
+	const sent: Array<{ event: string; payload?: Record<string, unknown> }> = [];
+	const context = createContext({ document: { getElementById: (id: string) => elements[id] ?? null }, URL, WebSocket: { OPEN: 1 } });
+	for (const name of ["pi-connection.js", "pi-common.js"]) {
+		runInContext(readFileSync(new URL(`../com.expiredminotaur.bcuk.sdPlugin/ui/${name}`, import.meta.url), "utf8"), context);
+	}
+	runInContext("ws = { readyState: 1, send: (m) => sentMessages.push(JSON.parse(m)) };", Object.assign(context, { sentMessages: sent }));
+	const el = (id: string) => elements[id]!; // Every id the tests use is in `ids` above.
+	const requests = () => sent.filter((m) => m.event === "sendToPlugin").map((m) => m.payload);
+	return { pi: context as unknown as ConnectionPage, el, sent, requests };
+}
+
+const login = { serverUrl: "https://bot.example", apiKey: "secret", loginServerUrl: "https://bot.example" };
+
+describe("connection section", () => {
+	it("asks for the login state once, when the settings first arrive", () => {
+		const { pi: page, requests } = loadConnectionPage();
+
+		page.receiveGlobalSettings(login);
+		page.receiveGlobalSettings(login);
+
+		expect(requests()).toEqual([{ event: "getAuthState", serverUrl: login.serverUrl, apiKey: "secret" }]);
+	});
+
+	it("never shows a login key, and keeps it when the form is saved", () => {
+		const { pi: page, el } = loadConnectionPage();
+		page.receiveGlobalSettings(login);
+		expect(el("apiKey").value).toBe("");
+
+		el("serverUrl").value = "https://other.example";
+
+		expect({ ...page.saveGlobal() }).toEqual({ ...login, serverUrl: "https://other.example" });
+	});
+
+	it("sends back the key revision it read, so the plugin can spot an out-of-date save", () => {
+		const { pi: page, el } = loadConnectionPage();
+		page.receiveGlobalSettings({ ...login, keyRevision: 3 });
+		el("serverUrl").value = "https://other.example";
+
+		expect({ ...page.saveGlobal() }).toEqual({ ...login, serverUrl: "https://other.example", keyRevision: 3 });
+	});
+
+	it("replaces a login key with one typed into the field", () => {
+		const { pi: page, el } = loadConnectionPage();
+		page.receiveGlobalSettings(login);
+		el("apiKey").value = " pasted ";
+
+		expect({ ...page.saveGlobal() }).toEqual({ serverUrl: login.serverUrl, apiKey: "pasted" });
+	});
+
+	it("checks the login again when a field is edited", () => {
+		const { el, requests } = loadConnectionPage();
+		el("serverUrl").value = "https://bot.example";
+
+		el("serverUrl").listeners.change!(); // pi-common.js adds it on load.
+
+		expect(requests()).toEqual([{ event: "getAuthState", serverUrl: "https://bot.example", apiKey: "" }]);
+	});
+
+	it.each([
+		[{ status: "loggedOut" }, "Log in", ""],
+		[{ status: "loggedOut", message: "Login cancelled" }, "Log in", "Login cancelled"],
+		[{ status: "loggedIn", name: "Sam" }, "Log out", "Logged in as Sam"],
+		[{ status: "loggedIn" }, "Log out", "Logged in"],
+		[{ status: "apiKey", name: "Sam" }, "Log in", "Using Sam's API key"],
+		[{ status: "apiKey" }, "Log in", "Using an API key"],
+		[{ status: "loggingIn" }, "Log in", "Waiting for you to allow access in your browser… Press Log in to start again."],
+	])("shows %o", (state, button, text) => {
+		const { pi: page, el } = loadConnectionPage();
+
+		page.handlePluginMessage({ event: "authState", ...state });
+
+		expect(el("authBtn").textContent).toBe(button);
+		expect(el("authStatus").textContent).toBe(text);
+	});
+
+	it("doesn't save an unedited form over a key the plugin may have just saved", () => {
+		const { el, sent } = loadConnectionPage();
+		el("serverUrl").value = "https://bot.example";
+		el("authBtn").listeners.click!();
+		sent.length = 0;
+
+		el("authBtn").listeners.click!();
+
+		expect(sent.map((m) => m.event)).not.toContain("setGlobalSettings");
+	});
+
+	it("saves the form, then logs in or out with the button", () => {
+		const { pi: page, el, sent } = loadConnectionPage();
+		el("serverUrl").value = "https://bot.example";
+
+		el("authBtn").listeners.click!(); // pi-connection.js adds it on load.
+		page.handlePluginMessage({ event: "authState", status: "loggedIn" });
+		el("authBtn").listeners.click!();
+
+		expect(sent.map((m) => m.payload?.event ?? m.event)).toEqual([
+			"setGlobalSettings", "logIn", "logOut",
+		]);
+	});
+
+	it("reads the settings again only when the plugin changed them, leaving an edit alone", () => {
+		const { pi: page, sent } = loadConnectionPage();
+
+		page.handlePluginMessage({ event: "authState", status: "loggedIn" });
+		expect(sent).toEqual([]);
+		page.handlePluginMessage({ event: "authState", status: "loggedOut", settingsChanged: true });
+
+		expect(sent.map((m) => m.event)).toEqual(["getGlobalSettings"]);
+	});
+
+	it("reloads the list after a login once the new settings arrive, even with Refresh disabled", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		runInContext(
+			'setupCatalogPage({ selectId: "refreshBtn", refreshEvent: "refreshCommands", noun: "commands" });',
+			page as unknown as Context,
+		);
+		el("refreshBtn").disabled = true;
+
+		page.handlePluginMessage({ event: "authState", status: "loggedIn", justLoggedIn: true });
+		expect(requests()).toEqual([]);
+		page.receiveGlobalSettings(login);
+
+		expect(requests()).toContainEqual({ event: "refreshCommands", serverUrl: login.serverUrl, apiKey: "secret" });
 	});
 });

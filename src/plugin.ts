@@ -1,5 +1,6 @@
 import streamDeck from "@elgato/streamdeck";
 import { initGlobalSettings } from "./globalSettings";
+import { initAuthInspector } from "./authInspector";
 import { PlaySfxAction } from "./actions/play-sfx";
 import { JoinVoiceAction } from "./actions/join-voice";
 import { LeaveVoiceAction } from "./actions/leave-voice";
@@ -9,6 +10,7 @@ import { StartRaffleAction } from "./actions/start-raffle";
 import { PlaySharedVideoAction } from "./actions/play-shared-video";
 
 initGlobalSettings();
+initAuthInspector();
 streamDeck.actions.registerAction(new PlaySfxAction());
 streamDeck.actions.registerAction(new JoinVoiceAction());
 streamDeck.actions.registerAction(new LeaveVoiceAction());

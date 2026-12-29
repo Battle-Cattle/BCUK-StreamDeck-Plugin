@@ -86,5 +86,7 @@ export function globalSettingsModuleMock() {
 	return {
 		getConnection: vi.fn(() => ({ serverUrl: "https://bot.example", apiKey: "k" })),
 		whenGlobalSettingsLoaded: vi.fn(() => Promise.resolve()),
+		hasGlobalSettings: vi.fn(() => true),
+		connectionFor: vi.fn((serverUrl: string, apiKey: string) => ({ serverUrl, apiKey })),
 	};
 }

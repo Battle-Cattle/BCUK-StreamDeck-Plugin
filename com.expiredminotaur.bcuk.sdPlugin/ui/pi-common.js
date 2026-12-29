@@ -1,17 +1,23 @@
 // Shared property-inspector plumbing for every BCUK action: the Stream Deck WebSocket, the
-// plugin-wide connection settings (Server URL + API key) and the status line. Each page defines
+// plugin-wide connection settings (Server URL, login or API key) and the status line. Each page defines
 // optional hooks before this file's connect function is called by Stream Deck:
 //   onButtonSettings(settings)  – per-button settings arrived
 //   onPluginMessage(payload)    – the plugin sent a sendToPropertyInspector message
 // A page with a dropdown filled from the plugin calls setupCatalogPage instead of handling the
 // list's messages itself.
-/* global onButtonSettings, onPluginMessage */
+/* global onButtonSettings, onPluginMessage, showAuthState */
 
 let ws = null;
 let context = null;
 let globals = { serverUrl: "", apiKey: "" };
 // The handler setupCatalogPage registered for the plugin's list messages, if the page has one.
 let catalogMessageHandler = null;
+// Whether the plugin has been asked for the login state since the page opened.
+let authAsked = false;
+// Set after a login, so the page's list reloads once the new key has arrived.
+let refreshAfterSettings = false;
+// Refetches the page's list, set by setupCatalogPage on a page that has one.
+let reloadCatalog = null;
 // The pending timer that clears a success status, so a newer status can cancel it.
 let statusTimer = null;
 
@@ -38,7 +44,7 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent) {
 			onButtonSettings(data.payload.settings || {});
 		}
 		if (data.event === "didReceiveGlobalSettings") {
-			applyGlobalSettings(data.payload.settings || {});
+			receiveGlobalSettings(data.payload.settings || {});
 		}
 		if (data.event === "sendToPropertyInspector") {
 			handlePluginMessage(data.payload);
@@ -47,11 +53,53 @@ function connectElgatoStreamDeckSocket(port, uuid, registerEvent) {
 }
 
 /**
+ * Shows delivered global settings, asks for the login state the first time, and reloads the
+ * page's list if a login is waiting on the new key.
+ * @param {object} settings The stored global settings.
+ */
+function receiveGlobalSettings(settings) {
+	applyGlobalSettings(settings);
+	if (!authAsked) {
+		authAsked = true;
+		sendAuthRequest("getAuthState");
+	}
+	if (refreshAfterSettings) {
+		refreshAfterSettings = false;
+		// Not a click on Refresh, which is disabled while an earlier fetch is still out.
+		if (reloadCatalog) reloadCatalog();
+	}
+}
+
+/**
+ * Sends the plugin a login request with the connection the page is using.
+ * @param {string} event "getAuthState", "logIn" or "logOut".
+ */
+function sendAuthRequest(event) {
+	sendToPlugin({ event, serverUrl: globals.serverUrl, apiKey: globals.apiKey });
+}
+
+/**
+ * Shows the plugin's login state. When the plugin has changed the saved settings, asks for them
+ * again, as saving this page's old copy would undo that. Otherwise the form is left alone, so an
+ * edit in progress isn't replaced.
+ * @param {object} state The plugin's authState message.
+ */
+function handleAuthState(state) {
+	if (typeof showAuthState === "function") showAuthState(state);
+	if (state.justLoggedIn) refreshAfterSettings = true;
+	if (state.justLoggedIn || state.settingsChanged) send("getGlobalSettings");
+}
+
+/**
  * Passes a plugin message to the catalog set up by {@link setupCatalogPage} and to the page's own
  * onPluginMessage hook, whichever the page has.
  * @param {object} payload The plugin's message.
  */
 function handlePluginMessage(payload) {
+	if (payload.event === "authState") {
+		handleAuthState(payload);
+		return;
+	}
 	if (catalogMessageHandler) catalogMessageHandler(payload);
 	if (typeof onPluginMessage === "function") onPluginMessage(payload);
 }
@@ -107,13 +155,16 @@ function setupCatalogPage(options) {
 		refreshButton.disabled = false;
 	};
 
-	refreshButton.addEventListener("click", () => {
+	/** Saves the form and asks the plugin for the list again. */
+	const reload = () => {
 		setStatus(`Fetching ${options.noun}…`);
 		refreshButton.disabled = true;
 		// Save first, and pass the fields along, so the plugin uses exactly what's in the form.
 		const { serverUrl, apiKey } = saveGlobal();
 		sendToPlugin({ event: options.refreshEvent, serverUrl, apiKey });
-	});
+	};
+	refreshButton.addEventListener("click", reload);
+	reloadCatalog = reload;
 
 	return {
 		isLoaded: () => loaded,
@@ -166,7 +217,8 @@ function groupByField(items, key) {
 function applyGlobalSettings(s) {
 	globals = readGlobalSettings(s);
 	document.getElementById("serverUrl").value = globals.serverUrl;
-	document.getElementById("apiKey").value = globals.apiKey;
+	// A login key is never shown.
+	document.getElementById("apiKey").value = globals.loginServerUrl ? "" : globals.apiKey;
 	updateUrlWarning();
 }
 
@@ -174,27 +226,36 @@ function applyGlobalSettings(s) {
  * Reads raw global settings, ignoring fields of the wrong type. Must match the plugin's
  * readGlobalSettings (src/globalSettings.ts): src/piCommon.test.ts runs the same cases against both.
  * @param {object} raw Settings as stored by Stream Deck.
- * @returns {{serverUrl: string, apiKey: string}} The trimmed Server URL and the API key, each
- *   empty if unset.
+ * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The trimmed Server URL
+ *   and the API key, each empty if unset, and `loginServerUrl` when the key came from a login.
  */
 function readGlobalSettings(raw) {
-	return {
+	const settings = {
 		serverUrl: typeof raw.serverUrl === "string" ? raw.serverUrl.trim() : "",
 		apiKey: typeof raw.apiKey === "string" ? raw.apiKey : "",
 	};
+	if (typeof raw.loginServerUrl === "string" && raw.loginServerUrl) settings.loginServerUrl = raw.loginServerUrl;
+	if (typeof raw.keyRevision === "number") settings.keyRevision = raw.keyRevision;
+	return settings;
 }
 
 /**
  * Saves the form's connection fields as the plugin-wide settings (setGlobalSettings replaces the
- * whole object, so both fields are always sent).
- * @returns {{serverUrl: string, apiKey: string}} The saved fields.
+ * whole object, so every field is sent). An empty key field keeps a login key, which the field
+ * never shows; typing a key replaces it. Nothing is sent for an unedited form: this page's copy
+ * may not have caught up with a key the plugin has just saved.
+ * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The saved settings.
  */
 function saveGlobal() {
-	globals = {
-		serverUrl: document.getElementById("serverUrl").value.trim(),
-		apiKey: document.getElementById("apiKey").value.trim(),
-	};
-	send("setGlobalSettings", globals);
+	const serverUrl = document.getElementById("serverUrl").value.trim();
+	const apiKey = document.getElementById("apiKey").value.trim();
+	const { loginServerUrl, keyRevision } = globals;
+	const next = !apiKey && loginServerUrl ? { serverUrl, apiKey: globals.apiKey, loginServerUrl } : { serverUrl, apiKey };
+	// Sent back as read, so the plugin can tell that this copy is out of date.
+	if (keyRevision !== undefined) next.keyRevision = keyRevision;
+	const edited = next.serverUrl !== globals.serverUrl || next.apiKey !== globals.apiKey;
+	globals = next;
+	if (edited) send("setGlobalSettings", globals);
 	updateUrlWarning();
 	return globals;
 }
@@ -311,5 +372,11 @@ function setStatus(msg, isOk = false) {
 	}
 }
 
-document.getElementById("serverUrl").addEventListener("change", saveGlobal);
-document.getElementById("apiKey").addEventListener("change", saveGlobal);
+/** Saves an edited connection field and asks whether it's logged in. */
+function saveAndCheckLogin() {
+	saveGlobal();
+	sendAuthRequest("getAuthState");
+}
+
+document.getElementById("serverUrl").addEventListener("change", saveAndCheckLogin);
+document.getElementById("apiKey").addEventListener("change", saveAndCheckLogin);

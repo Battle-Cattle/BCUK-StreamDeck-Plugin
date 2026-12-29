@@ -16,6 +16,9 @@ const REQUEST_TIMEOUT_MS = 20_000;
  */
 export const QUICK_KEY_PRESS_TIMEOUT_MS = 5_000;
 
+/** What a call reports for a key the bot says has expired. */
+export const KEY_EXPIRED_MESSAGE = "This key has expired — log in again";
+
 type ApiFailure = Extract<ApiResult<never>, { ok: false }>;
 
 /**
@@ -37,11 +40,22 @@ export async function apiRequest<T>(
 ): Promise<ApiResult<T>> {
 	const request = buildRequest(conn, path, body);
 	if ("error" in request) return request;
+	return botFetch<T>(request.url, request.init, timeoutMs);
+}
 
+/**
+ * Fetches one of the bot's JSON endpoints, with a timeout.
+ * @param url The full URL.
+ * @param init Fetch options; its `signal` is replaced by the timeout's.
+ * @param timeoutMs How long to wait for the whole response, body included.
+ * @returns The parsed body on success, otherwise the status (null for network errors) and the
+ *   bot's own error message where it sent one.
+ */
+export async function botFetch<T>(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<ApiResult<T>> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		const response = await fetch(request.url, { ...request.init, signal: controller.signal });
+		const response = await fetch(url, { ...init, signal: controller.signal });
 		// Read the body inside the timeout too, not just the headers.
 		return toResult<T>(response.status, response.ok, await response.text());
 	} catch (err) {
@@ -82,7 +96,7 @@ export function describeNetworkError(err: unknown): string {
 function buildRequest(conn: Connection, path: string, body?: JsonObject): { url: string; init: RequestInit } | ApiFailure {
 	const baseUrl = normalizeServerUrl(conn.serverUrl);
 	if (!baseUrl) return { ok: false, status: null, error: "Server URL is not set or invalid" };
-	if (!conn.apiKey) return { ok: false, status: null, error: "API key is not set" };
+	if (!conn.apiKey) return { ok: false, status: null, error: "Not logged in — log in or enter an API key" };
 
 	const headers: Record<string, string> = { Authorization: `Bearer ${conn.apiKey}` };
 	if (body) headers["Content-Type"] = "application/json";
@@ -124,15 +138,16 @@ function parseJson(text: string): unknown {
 }
 
 /**
- * The bot's own `error` text when the body carries one, else a generic message for the status.
+ * The bot's own `error` text when the body carries one (its `key_expired` and `missing_permission`
+ * codes put into words), else a generic message for the status.
  * @param status HTTP status of a failed response.
  * @param body The parsed response body, if it was JSON.
- * @returns The body's `error` string, else a message for 401, 403 or 429, else
+ * @returns The body's `error` string or its wording, else a message for 401, 403 or 429, else
  *   `Server returned <status>`.
  */
 function errorMessage(status: number, body: unknown): string {
 	if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
-		return body.error;
+		return describeBotError(body.error, "permission" in body ? body.permission : undefined);
 	}
 	switch (status) {
 		case 401:
@@ -144,6 +159,19 @@ function errorMessage(status: number, body: unknown): string {
 		default:
 			return `Server returned ${status}`;
 	}
+}
+
+/**
+ * Words the bot's machine-readable error codes; its other errors are already readable.
+ * @param error The body's `error` string.
+ * @param permission The body's `permission`, named by `missing_permission`.
+ * @returns The message to show and log.
+ */
+function describeBotError(error: string, permission: unknown): string {
+	if (error === "key_expired") return KEY_EXPIRED_MESSAGE;
+	if (error !== "missing_permission") return error;
+	const name = typeof permission === "string" ? `the ${permission} permission` : "a permission it needs";
+	return `This key lacks ${name} — log in again, or change it on the API Keys page`;
 }
 
 /**

@@ -83,3 +83,23 @@ body {
 }
 
 #urlWarning:empty { display: none; }
+
+#authStatus {
+	margin: 0 0 8px 80px;
+	font-size: 11px;
+	color: var(--label);
+}
+
+#authStatus:empty { display: none; }
+#authStatus.problem { color: var(--error); }
+
+#apiKeySection {
+	margin-bottom: 8px;
+}
+
+#apiKeySection summary {
+	margin: 0 0 8px 80px;
+	font-size: 11px;
+	color: var(--label);
+	cursor: pointer;
+}
