@@ -119,6 +119,15 @@ export async function loginWithBrowser(request: LoginRequest): Promise<string> {
 }
 
 /**
+ * Whether a failed request is the bot refusing the key, not just any 401 (e.g. a proxy's page).
+ * @param result The failed request's status and error.
+ * @returns True for the bot's own refusal.
+ */
+function botRejected(result: { status: number | null; error: string }): boolean {
+	return result.status === 401 && (result.error === "Unauthorized" || result.error === KEY_EXPIRED_MESSAGE);
+}
+
+/**
  * Revokes a key on the bot that issued it.
  * @param baseUrl The bot's base URL.
  * @param apiKey The key, which authenticates its own revocation.
@@ -131,8 +140,7 @@ export async function revokeKey(baseUrl: string, apiKey: string): Promise<boolea
 		redirect: "error",
 		headers: { Authorization: `Bearer ${apiKey}` },
 	}, 10_000);
-	if (result.ok) return true;
-	return result.status === 401 && (result.error === "Unauthorized" || result.error === KEY_EXPIRED_MESSAGE);
+	return result.ok || botRejected(result);
 }
 
 /**
@@ -148,7 +156,7 @@ export async function checkKey(baseUrl: string, apiKey: string): Promise<KeyChec
 		headers: { Authorization: `Bearer ${apiKey}` },
 	}, 10_000);
 	if (!result.ok) {
-		return { state: result.status === 401 ? "rejected" : "unreachable", error: result.error };
+		return { state: botRejected(result) ? "rejected" : "unreachable", error: result.error };
 	}
 	const name = result.data?.owner?.displayName;
 	return { state: "ok", name: typeof name === "string" ? name : undefined };

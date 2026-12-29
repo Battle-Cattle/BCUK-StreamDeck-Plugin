@@ -5,6 +5,7 @@ import {
 	connectionFor,
 	type GlobalSettings,
 	getStoredSettings,
+	hasGlobalSettings,
 	onGlobalSettingsChanged,
 	saveGlobalSettings,
 	whenGlobalSettingsLoaded,
@@ -213,27 +214,26 @@ async function logIn(panel: PanelConnection): Promise<void> {
 }
 
 /**
- * Revokes the login key on the bot and clears it, clearing it even if the bot can't be reached.
+ * Clears the login key, then revokes it on the bot; it stays cleared if the bot can't be reached.
  * @returns Resolves once the outcome is sent.
  */
 async function logOut(): Promise<void> {
 	pending?.abort();
 	pending = null;
-	const { loginServerUrl, apiKey } = getStoredSettings();
+	const { serverUrl, loginServerUrl, apiKey } = getStoredSettings();
 	if (!loginServerUrl) {
 		await send({ event: "authState", status: "loggedOut" });
 		return;
 	}
+	// Forget it before asking the bot, so nothing that happens meanwhile can leave it saved.
+	await saveGlobalSettings({ serverUrl, apiKey: "" });
+	await send({ event: "authState", status: "loggedOut", settingsChanged: true });
 	const revoked = await revokeKey(loginServerUrl, apiKey);
 	const message = revoked ? undefined : "Logged out here, but the bot couldn't be reached: the key may still be listed on the API Keys page.";
 	const now = getStoredSettings();
-	// A login or a pasted key that arrived while the bot was answering stays, and is what's shown.
-	if (loginPending() || (now.apiKey && now.apiKey !== apiKey)) {
-		await sendCurrentState(now, { message });
-		return;
-	}
-	await saveGlobalSettings({ serverUrl: now.serverUrl, apiKey: "" });
-	await send({ event: "authState", status: "loggedOut", message, settingsChanged: true });
+	// A login or a pasted key that arrived while the bot was answering is what's shown.
+	if (loginPending() || now.apiKey) await sendCurrentState(now, { message });
+	else if (message) await send({ event: "authState", status: "loggedOut", message });
 }
 
 /**
@@ -251,6 +251,12 @@ export async function handleAuthMessage(payload: JsonValue): Promise<void> {
 		apiKey: typeof apiKey === "string" ? apiKey : "",
 	};
 	await whenGlobalSettingsLoaded();
+	// Without the saved settings a login key can't be told from a pasted one, so send it nowhere.
+	if (!hasGlobalSettings()) {
+		const reason = "Couldn't read the saved settings. Restart Stream Deck.";
+		await send({ event: "authState", status: "loggedOut", message: reason });
+		return;
+	}
 	if (event === "logIn") await logIn(panel);
 	else if (event === "logOut") await logOut();
 	else await sendCurrentState(panel);

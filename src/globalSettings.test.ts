@@ -138,4 +138,12 @@ describe("connectionFor", () => {
 		expect(connectionFor("https://b.example", "login").apiKey).toBe("");
 		expect(connectionFor("https://b.example", "pasted").apiKey).toBe("pasted");
 	});
+
+	it("still withholds a login key that another has replaced", async () => {
+		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "first", loginServerUrl: "https://a.example" });
+		await saveGlobalSettings({ serverUrl: "https://b.example", apiKey: "second", loginServerUrl: "https://b.example" });
+
+		expect(connectionFor("https://b.example", "first").apiKey).toBe("");
+		expect(connectionFor("https://a.example", "first").apiKey).toBe("first");
+	});
 });

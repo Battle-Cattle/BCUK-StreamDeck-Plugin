@@ -126,4 +126,11 @@ describe("checkKey", () => {
 		bot.close();
 		await expect(checkKey(bot.url, "bad")).resolves.toMatchObject({ state: "unreachable" });
 	});
+
+	it("doesn't count a proxy's 401 as the bot refusing the key", async () => {
+		const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("<html>Sign in</html>", { status: 401 }));
+
+		await expect(checkKey(bot.url, "k")).resolves.toMatchObject({ state: "unreachable" });
+		spy.mockRestore();
+	});
 });

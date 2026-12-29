@@ -42,12 +42,17 @@ export function initGlobalSettings(): void {
 	);
 }
 
+// Every login key seen since start, with its issuer: a panel can still send one that has been replaced.
+const loginIssuers = new Map<string, string>();
+
 /**
  * Caches a delivery of the global settings and tells the listeners.
  * @param raw The settings as stored by Stream Deck.
  */
 function applyGlobalSettings(raw: JsonObject): void {
 	globalSettings = readGlobalSettings(raw);
+	const { apiKey, loginServerUrl } = globalSettings;
+	if (loginServerUrl !== undefined) loginIssuers.set(apiKey, loginServerUrl);
 	globalSettingsLoaded = true;
 	markLoaded();
 	warnIfInsecure(globalSettings.serverUrl);
@@ -90,16 +95,15 @@ export function getConnection(): Connection {
 
 /**
  * The connection for a Server URL and key, which may come from an inspector's form rather than the
- * saved settings. A login key is withheld from any server but the one that issued it.
+ * saved settings. A login key is withheld from any server but the one that issued it, even after
+ * another key has replaced it.
  * @param serverUrl The Server URL to call.
  * @param apiKey The key that would be sent.
  * @returns The connection, with an empty key when `apiKey` is a login key for another server.
  */
 export function connectionFor(serverUrl: string, apiKey: string): Connection {
-	const { loginServerUrl } = globalSettings;
-	const withheld = loginServerUrl !== undefined
-		&& apiKey === globalSettings.apiKey
-		&& normalizeServerUrl(serverUrl) !== loginServerUrl;
+	const issuer = loginIssuers.get(apiKey);
+	const withheld = issuer !== undefined && normalizeServerUrl(serverUrl) !== issuer;
 	return { serverUrl, apiKey: withheld ? "" : apiKey };
 }
 
