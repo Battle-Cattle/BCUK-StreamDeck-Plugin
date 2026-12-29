@@ -98,6 +98,28 @@ describe("revocations", () => {
 		expect(revoke).toHaveBeenCalledTimes(2);
 	});
 
+	it("schedules nothing for a key reclaimed while the bot was being asked", async () => {
+		const { settings, revoke, revocations } = await fresh();
+		let answer: (revoked: boolean) => void = () => {};
+		revoke.mockReturnValueOnce(new Promise<boolean>((resolve) => {
+			answer = resolve;
+		})).mockResolvedValue(false);
+		const login = { serverUrl: entry.serverUrl, apiKey: entry.apiKey, loginServerUrl: entry.serverUrl };
+		await settings.saveGlobalSettings(login);
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: "pasted" });
+		await vi.advanceTimersByTimeAsync(0);
+
+		await settings.saveGlobalSettings(login);
+		answer(false);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(vi.getTimerCount()).toBe(0);
+		await settings.saveGlobalSettings({ serverUrl: entry.serverUrl, apiKey: "pasted" });
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(revoke).toHaveBeenCalledTimes(2);
+		expect(revocations.hasUnconfirmedRevocations()).toBe(true);
+	});
+
 	it("keeps asking at the longest delay", async () => {
 		const { revocations, revoke } = await fresh();
 		revoke.mockResolvedValue(false);

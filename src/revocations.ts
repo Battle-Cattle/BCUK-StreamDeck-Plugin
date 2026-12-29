@@ -66,6 +66,11 @@ async function attempt(serverUrl: string, apiKey: string): Promise<boolean> {
 		statusChanged();
 		return true;
 	}
+	// Reclaimed while the bot was being asked: a retry left waiting would block its next revocation.
+	if (!getPendingRevocations().some((pending) => pending.apiKey === apiKey)) {
+		failures.delete(apiKey);
+		return false;
+	}
 	const count = (failures.get(apiKey) ?? 0) + 1;
 	failures.set(apiKey, count);
 	streamDeck.logger.warn("Couldn't revoke a previous login key; it will be tried again.");
