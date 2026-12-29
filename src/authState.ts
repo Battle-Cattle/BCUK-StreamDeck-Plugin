@@ -84,6 +84,11 @@ export async function send(state: AuthState): Promise<void> {
 	await deliver(state);
 }
 
+/** Drops the last state, once the panel it was for has closed: another must not be sent it. */
+export function forgetState(): void {
+	lastSent = undefined;
+}
+
 /**
  * Sends the last state again, so an open panel's notices are current. It doesn't count as
  * a newer state, so a key check still out isn't dropped.

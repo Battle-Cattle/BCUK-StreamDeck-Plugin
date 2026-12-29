@@ -1,5 +1,5 @@
 import streamDeck from "@elgato/streamdeck";
-import { type PanelConnection, resendState, send, sendCurrentState } from "./authState";
+import { forgetState, type PanelConnection, resendState, send, sendCurrentState } from "./authState";
 import {
 	getStoredSettings,
 	hasGlobalSettings,
@@ -106,6 +106,7 @@ export function initAuthInspector(): void {
 	};
 	onRevocationStatusChanged(refresh);
 	onSaveStatusChanged(refresh);
+	streamDeck.ui.onDidDisappear(forgetState);
 	streamDeck.ui.onSendToPlugin((ev) => {
 		handleAuthMessage(ev.payload).catch((err: unknown) => {
 			streamDeck.logger.error(`Panel request failed: ${String(err)}`);

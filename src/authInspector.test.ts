@@ -298,6 +298,22 @@ describe("log in", () => {
 		await second;
 	});
 
+	it("keeps a login that a newer accepted write stored, though its own write failed", async () => {
+		let fail = () => {};
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockReturnValueOnce(new Promise<void>((_resolve, reject) => {
+			fail = () => reject(new Error("not saved"));
+		}));
+		const login = panel("logIn");
+		await vi.waitFor(() => expect(getStoredSettings().apiKey).toBe("key-1"));
+		await saveGlobalSettings({ ...getStoredSettings(), serverUrl: `${bot.url}/` });
+
+		fail();
+		await login;
+
+		expect(getStoredSettings().apiKey).toBe("key-1");
+		expect(bot.keys.has("key-1")).toBe(true);
+	});
+
 	it("won't log in to another machine over plain HTTP", async () => {
 		await panel("logIn", "http://192.168.1.5:3000");
 
@@ -335,7 +351,9 @@ describe("log in", () => {
 		);
 		const attempt = panel("logIn");
 		await vi.waitFor(() => expect(getStoredSettings().apiKey).not.toBe(""));
-		await saveGlobalSettings({ ...getStoredSettings(), serverUrl: "https://new.example" });
+		// Rejected too: had Stream Deck accepted it, the key would be stored after all.
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+		await saveGlobalSettings({ ...getStoredSettings(), serverUrl: "https://new.example" }).catch(() => {});
 		fail();
 		await attempt;
 
@@ -444,6 +462,22 @@ describe("log out", () => {
 		}
 
 		expect(getStoredSettings().apiKey).toBe("");
+	});
+
+	it("writes the restored login again when Stream Deck rejects that too", async () => {
+		const rejected = new Error("not saved");
+		const write = vi.mocked(streamDeck.settings.setGlobalSettings);
+		write.mockClear();
+		write.mockRejectedValueOnce(rejected).mockRejectedValueOnce(rejected);
+		const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+		try {
+			await panel("logOut");
+		} finally {
+			spy.mockRestore();
+		}
+
+		await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(3));
+		expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: "k" }));
 	});
 
 	it("leaves a key pasted and cleared in the panel while both fail", async () => {
@@ -758,6 +792,21 @@ describe("a settings panel's save", () => {
 });
 
 describe("initAuthInspector", () => {
+	it("sends a closed panel's state to no other panel", async () => {
+		initAuthInspector();
+		await panel("getAuthState");
+		const closed = vi.mocked(streamDeck.ui.onDidDisappear).mock.calls[0]?.[0] as (() => void) | undefined;
+		closed?.();
+		vi.mocked(streamDeck.ui.sendToPropertyInspector).mockClear();
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no"));
+
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" }).catch(() => {});
+		await persistSettings();
+
+		expect(closed).toBeDefined();
+		expect(states()).toEqual([]);
+	});
+
 	it("answers the panel's messages and ignores the actions' own", async () => {
 		initAuthInspector();
 		const listener = panelListener();

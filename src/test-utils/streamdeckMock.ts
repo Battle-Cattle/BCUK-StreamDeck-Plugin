@@ -12,7 +12,7 @@ export function streamDeckModuleMock() {
 			onDidReceiveGlobalSettings: vi.fn(), getGlobalSettings: vi.fn(() => Promise.resolve({})),
 			setGlobalSettings: vi.fn(() => Promise.resolve()),
 		},
-		ui: { sendToPropertyInspector: vi.fn(() => Promise.resolve()), onSendToPlugin: vi.fn() },
+		ui: { sendToPropertyInspector: vi.fn(() => Promise.resolve()), onSendToPlugin: vi.fn(), onDidDisappear: vi.fn() },
 		system: { openUrl: vi.fn(() => Promise.resolve()) },
 		actions: { registerAction: vi.fn() },
 		connect: vi.fn(() => Promise.resolve()),

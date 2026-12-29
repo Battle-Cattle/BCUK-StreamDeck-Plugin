@@ -15,6 +15,7 @@ import {
 import {
 	connectionFor,
 	type GlobalSettings,
+	getAcceptedKey,
 	getKeyChanges,
 	getStoredSettings,
 	persistSettings,
@@ -36,6 +37,8 @@ async function storeLogin(baseUrl: string, apiKey: string): Promise<GlobalSettin
 	try {
 		await saveGlobalSettings({ serverUrl, apiKey, loginServerUrl: baseUrl });
 	} catch (err) {
+		// A newer write that Stream Deck accepted holds the key, so the login is stored after all.
+		if (getAcceptedKey() === apiKey) return old;
 		// Unless something newer (e.g. Log out) has been saved meanwhile. This restores the cached
 		// copy even if the write fails too.
 		const current = getStoredSettings();
@@ -199,7 +202,7 @@ async function reportLogOut(
 	const current = getStoredSettings();
 	if (!revoked && !cleared && !replaced && getKeyChanges() === clearedAt) {
 		// Into the current settings, so a Server URL edited meanwhile is kept.
-		await saveGlobalSettings({ ...old, serverUrl: current.serverUrl }).catch(() => {});
+		await saveGlobalSettings({ ...old, serverUrl: current.serverUrl }).catch(() => void persistSettings());
 		message = "Couldn't log out: the settings weren't saved and the bot couldn't be reached. Try again.";
 		await sendCurrentState(getStoredSettings(), { message, settingsChanged: true });
 		return;
