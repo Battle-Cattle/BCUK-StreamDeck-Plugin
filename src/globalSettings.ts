@@ -28,7 +28,7 @@ const firstDelivery = new Promise<void>((resolve) => {
  * copy stays current.
  */
 export function initGlobalSettings(): void {
-	streamDeck.settings.onDidReceiveGlobalSettings((ev) => applyGlobalSettings(ev.settings));
+	streamDeck.settings.onDidReceiveGlobalSettings((ev) => receiveSave(ev.settings));
 	streamDeck.settings.getGlobalSettings().then(
 		// A save that arrived while the request was in flight is newer, so the reply mustn't replace it.
 		(settings) => {
@@ -44,6 +44,33 @@ export function initGlobalSettings(): void {
 
 // Every login key seen since start, with its issuer: a panel can still send one that has been replaced.
 const loginIssuers = new Map<string, string>();
+
+/**
+ * Takes a settings panel's save. One made from a copy that predates a Log in or Log out would undo
+ * it, so only its Server URL is kept, and the corrected settings are written back.
+ * @param raw The settings the panel saved.
+ */
+function receiveSave(raw: JsonObject): void {
+	const saved = readGlobalSettings(raw);
+	if (!hasOutdatedKey(saved)) {
+		applyGlobalSettings(raw);
+		return;
+	}
+	void saveGlobalSettings({ ...globalSettings, serverUrl: saved.serverUrl }).catch((err: unknown) => {
+		streamDeck.logger.error(`Couldn't restore the login in the settings: ${String(err)}`);
+	});
+}
+
+/**
+ * Whether saved settings carry a key that has since been replaced: an earlier login key, or no key
+ * while logged in (a panel can't remove a login key; only Log out does).
+ * @param saved The settings a panel saved.
+ * @returns True when the panel's copy was out of date.
+ */
+function hasOutdatedKey(saved: GlobalSettings): boolean {
+	if (saved.apiKey === globalSettings.apiKey) return false;
+	return saved.apiKey === "" ? globalSettings.loginServerUrl !== undefined : loginIssuers.has(saved.apiKey);
+}
 
 /**
  * Caches a delivery of the global settings and tells the listeners.
