@@ -78,6 +78,8 @@ function loginUrl(request: LoginRequest, redirectUri: string, state: string, ver
 async function exchangeCode(baseUrl: string, code: string, verifier: string): Promise<string> {
 	const result = await botFetch<{ token?: unknown } | null>(`${baseUrl}/api/companion/oauth/token`, {
 		method: "POST",
+		// The code and verifier go to the configured bot and nowhere else.
+		redirect: "error",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ code, code_verifier: verifier }),
 	});
@@ -105,7 +107,7 @@ export async function loginWithBrowser(request: LoginRequest): Promise<string> {
 		const redirect = await callback.redirect;
 		try {
 			const token = await exchangeCode(request.baseUrl, redirect.code, verifier);
-			redirect.respond("Logged in. You can close this window and return to Stream Deck.");
+			redirect.respond("Access allowed. You can close this window; Stream Deck shows whether you're logged in.");
 			return token;
 		} catch (err) {
 			redirect.respond("Login failed. You can close this window; Stream Deck says why.");
@@ -126,6 +128,7 @@ export async function loginWithBrowser(request: LoginRequest): Promise<string> {
 export async function revokeKey(baseUrl: string, apiKey: string): Promise<boolean> {
 	const result = await botFetch(`${baseUrl}/api/companion/token/revoke`, {
 		method: "POST",
+		redirect: "error",
 		headers: { Authorization: `Bearer ${apiKey}` },
 	}, 10_000);
 	if (result.ok) return true;
@@ -141,6 +144,7 @@ export async function revokeKey(baseUrl: string, apiKey: string): Promise<boolea
  */
 export async function checkKey(baseUrl: string, apiKey: string): Promise<KeyCheck> {
 	const result = await botFetch<{ owner?: { displayName?: unknown } } | null>(`${baseUrl}/api/key`, {
+		redirect: "error",
 		headers: { Authorization: `Bearer ${apiKey}` },
 	}, 10_000);
 	if (!result.ok) {

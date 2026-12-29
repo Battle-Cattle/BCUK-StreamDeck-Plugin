@@ -263,6 +263,29 @@ describe("initAuthInspector", () => {
 		await vi.waitFor(() => expect(states()).toEqual([{ event: "authState", status: "loggedOut" }]));
 	});
 
+	it("revokes a login key once a different key is pasted over it", async () => {
+		initAuthInspector();
+		bot.keys.add("login");
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "login", loginServerUrl: bot.url });
+		// Clearing the key, as Log out does after revoking it itself, is left alone.
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" });
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "login", loginServerUrl: bot.url });
+		expect(bot.requests).toEqual([]);
+
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "pasted" });
+
+		await vi.waitFor(() => expect(bot.keys.has("login")).toBe(false));
+	});
+
+	it("logs a replaced login key it couldn't revoke", async () => {
+		initAuthInspector();
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "login", loginServerUrl: "http://127.0.0.1:1" });
+
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "pasted" });
+
+		await vi.waitFor(() => expect(streamDeck.logger.warn).toHaveBeenCalledWith(expect.stringContaining("pasted key replaced")));
+	});
+
 	it("logs a request that fails", async () => {
 		initAuthInspector();
 		const listener = vi.mocked(streamDeck.ui.onSendToPlugin).mock.calls[0]![0] as (ev: { payload: unknown }) => void;

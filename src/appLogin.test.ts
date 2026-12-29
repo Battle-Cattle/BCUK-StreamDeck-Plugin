@@ -32,7 +32,7 @@ describe("loginWithBrowser", () => {
 		const { token, page } = login();
 
 		await expect(token).resolves.toBe("key-1");
-		expect(await page()).toContain("Logged in");
+		expect(await page()).toContain("Access allowed");
 		const query = bot.logins[0]!.searchParams;
 		expect(bot.logins[0]!.pathname).toBe("/companion/login");
 		expect(query.get("app_name")).toBe("Stream Deck");
@@ -66,6 +66,16 @@ describe("loginWithBrowser", () => {
 		// The browser's redirect is the first fetch, the exchange the second.
 		await expect(login().token).rejects.toThrow("didn't send a key");
 		vi.restoreAllMocks();
+	});
+
+	it("won't follow a redirect with the code and verifier", async () => {
+		const spy = vi.spyOn(globalThis, "fetch");
+
+		await login().token;
+
+		const exchange = spy.mock.calls.find(([input]) => String(input).endsWith("/oauth/token"));
+		expect(exchange?.[1]).toMatchObject({ redirect: "error" });
+		spy.mockRestore();
 	});
 
 	it("passes on a failure to open the browser", async () => {

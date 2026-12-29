@@ -5,6 +5,7 @@ import {
 	connectionFor,
 	type GlobalSettings,
 	getStoredSettings,
+	onGlobalSettingsChanged,
 	saveGlobalSettings,
 	whenGlobalSettingsLoaded,
 } from "./globalSettings";
@@ -253,8 +254,30 @@ export async function handleAuthMessage(payload: JsonValue): Promise<void> {
 	else await sendCurrentState(panel);
 }
 
-/** Starts answering settings panels' login messages. Call once, before `streamDeck.connect()`. */
+/**
+ * Revokes the login key when a different key is pasted over it: the plugin forgets it then, so
+ * nothing later could.
+ */
+function watchForReplacedLogin(): void {
+	let login: GlobalSettings | undefined;
+	onGlobalSettingsChanged(() => {
+		const now = getStoredSettings();
+		const old = login;
+		login = now.loginServerUrl ? now : undefined;
+		// Only a pasted key: Log in and Log out revoke the keys they replace themselves.
+		if (login || !old?.loginServerUrl || !now.apiKey || now.apiKey === old.apiKey) return;
+		void revokeKey(old.loginServerUrl, old.apiKey).then((revoked) => {
+			if (!revoked) streamDeck.logger.warn("Couldn't revoke the login key a pasted key replaced.");
+		});
+	});
+}
+
+/**
+ * Starts answering settings panels' login messages, and revoking login keys that pasted keys
+ * replace. Call once, before `streamDeck.connect()`.
+ */
 export function initAuthInspector(): void {
+	watchForReplacedLogin();
 	streamDeck.ui.onSendToPlugin((ev) => {
 		handleAuthMessage(ev.payload).catch((err: unknown) => {
 			streamDeck.logger.error(`Login request failed: ${String(err)}`);
