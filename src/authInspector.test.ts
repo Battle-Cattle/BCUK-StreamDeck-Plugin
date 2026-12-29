@@ -792,6 +792,33 @@ describe("a settings panel's save", () => {
 });
 
 describe("initAuthInspector", () => {
+	it("drops a key check still out when its panel closes", async () => {
+		initAuthInspector();
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "checked-late" });
+		const closed = vi.mocked(streamDeck.ui.onDidDisappear).mock.calls[0]?.[0] as (() => void) | undefined;
+		let answer = () => {};
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementationOnce(
+			() => new Promise((_resolve, reject) => {
+				answer = () => reject(new Error("offline"));
+			}),
+		);
+		try {
+			const check = panel("getAuthState");
+			await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+			closed?.();
+			answer();
+			await check;
+		} finally {
+			spy.mockRestore();
+		}
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("no"));
+		await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" }).catch(() => {});
+		await persistSettings();
+
+		expect(closed).toBeDefined();
+		expect(states()).toEqual([]);
+	});
+
 	it("sends a closed panel's state to no other panel", async () => {
 		initAuthInspector();
 		await panel("getAuthState");

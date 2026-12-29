@@ -39,6 +39,8 @@ let pending: AbortController | null = null;
 let latestState = 0;
 // The last state sent, without the standing notices, to send again when they change.
 let lastSent: AuthState | undefined;
+// Set from a panel closing until one next asks for something.
+let panelClosed = false;
 
 /**
  * Starts a login attempt, abandoning any earlier one.
@@ -80,13 +82,21 @@ export function loginPending(): boolean {
  */
 export async function send(state: AuthState): Promise<void> {
 	latestState++;
-	lastSent = state;
+	// Nothing is kept for resending while no panel has asked for it.
+	if (!panelClosed) lastSent = state;
 	await deliver(state);
 }
 
-/** Drops the last state, once the panel it was for has closed: another must not be sent it. */
+/** Drops the last state and any key check still out, once their panel has closed: another must not be sent them. */
 export function forgetState(): void {
+	latestState++;
 	lastSent = undefined;
+	panelClosed = true;
+}
+
+/** Notes that a panel is asking for something, so states are its to be resent again. */
+export function panelAsked(): void {
+	panelClosed = false;
 }
 
 /**

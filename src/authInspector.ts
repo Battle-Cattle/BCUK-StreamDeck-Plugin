@@ -1,5 +1,5 @@
 import streamDeck from "@elgato/streamdeck";
-import { forgetState, type PanelConnection, resendState, send, sendCurrentState } from "./authState";
+import { forgetState, panelAsked, type PanelConnection, resendState, send, sendCurrentState } from "./authState";
 import {
 	getStoredSettings,
 	hasGlobalSettings,
@@ -81,6 +81,7 @@ export async function handleAuthMessage(payload: JsonValue): Promise<void> {
 	const message = asObject(payload);
 	const event = message?.event;
 	if (event !== "saveConnection" && event !== "getAuthState" && event !== "logIn" && event !== "logOut") return;
+	panelAsked();
 	const panel = readPanel(message ?? {});
 	await whenGlobalSettingsLoaded();
 	// Without the saved settings a login key can't be told from a pasted one, so send it nowhere.
