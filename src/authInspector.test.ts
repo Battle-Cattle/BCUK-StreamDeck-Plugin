@@ -327,6 +327,41 @@ describe("log out", () => {
 		expect(lastState()).toMatchObject({ settingsChanged: true, message: expect.stringContaining("Couldn't log out") });
 	});
 
+	it.each([
+		[
+			"keeps a Server URL edited meanwhile",
+			async () => saveGlobalSettings({ ...getStoredSettings(), serverUrl: "https://new.example" }),
+			{ serverUrl: "https://new.example", apiKey: "k" },
+		],
+		[
+			"leaves a newer login and log out alone",
+			async () => {
+				await saveGlobalSettings({ serverUrl: bot.url, apiKey: "newer", loginServerUrl: bot.url });
+				await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" });
+			},
+			{ apiKey: "" },
+		],
+	])("when both fail, %s", async (_what, meanwhile, expected) => {
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockRejectedValueOnce(new Error("not saved"));
+		let fail = () => {};
+		const spy = vi.spyOn(globalThis, "fetch").mockImplementation(
+			() => new Promise((_resolve, reject) => {
+				fail = () => reject(new Error("offline"));
+			}),
+		);
+		try {
+			const attempt = panel("logOut");
+			await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+			await meanwhile();
+			fail();
+			await attempt;
+		} finally {
+			spy.mockRestore();
+		}
+
+		expect(getStoredSettings()).toMatchObject(expected);
+	});
+
 	it("revokes the key when the panel can't be told", async () => {
 		vi.mocked(streamDeck.ui.sendToPropertyInspector).mockRejectedValueOnce(new Error("closed"));
 

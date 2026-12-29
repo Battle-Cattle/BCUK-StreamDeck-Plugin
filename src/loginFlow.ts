@@ -161,27 +161,36 @@ export async function logOut(): Promise<void> {
 		streamDeck.logger.error(`Couldn't clear the login from the settings: ${String(err)}`);
 		return false;
 	});
+	const clearedRevision = getStoredSettings().keyRevision;
 	// The revocation mustn't depend on the panel hearing about it.
 	const revoking = revokeKey(loginServerUrl, apiKey);
 	await send({ event: "authState", status: "loggedOut", settingsChanged: true }).catch((err: unknown) => {
 		streamDeck.logger.warn(`Couldn't tell the panel about Log out: ${String(err)}`);
 	});
-	await reportLogOut(old, cleared, await revoking);
+	await reportLogOut(old, clearedRevision, cleared, await revoking);
 }
 
 /**
  * Tells the panel how Log out ended, when there's more to say than that it's logged out.
  * @param old The settings from before Log out.
+ * @param clearedRevision The key revision Log out left, to tell whether anything has changed it since.
  * @param cleared Whether Stream Deck stored the cleared key.
  * @param revoked Whether the bot confirmed the key no longer works.
  * @returns Resolves once any further state is sent.
  */
-async function reportLogOut(old: GlobalSettings, cleared: boolean, revoked: boolean): Promise<void> {
+async function reportLogOut(
+	old: GlobalSettings,
+	clearedRevision: number | undefined,
+	cleared: boolean,
+	revoked: boolean,
+): Promise<void> {
 	// A login or a pasted key that arrived while the bot was answering is what's shown.
 	const replaced = loginPending() || getStoredSettings().apiKey !== "";
 	let message: string | undefined;
-	if (!revoked && !cleared && !replaced) {
-		await saveGlobalSettings(old).catch(() => {});
+	const current = getStoredSettings();
+	if (!revoked && !cleared && !replaced && current.keyRevision === clearedRevision) {
+		// Into the current settings, so a Server URL edited meanwhile is kept.
+		await saveGlobalSettings({ ...old, serverUrl: current.serverUrl }).catch(() => {});
 		message = "Couldn't log out: the settings weren't saved and the bot couldn't be reached. Try again.";
 		await sendCurrentState(getStoredSettings(), { message, settingsChanged: true });
 		return;
