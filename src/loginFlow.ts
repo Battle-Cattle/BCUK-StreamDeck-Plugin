@@ -157,11 +157,13 @@ export async function logOut(): Promise<void> {
 		return;
 	}
 	// Forget it before asking the bot, so nothing that happens meanwhile can leave it saved.
-	const cleared = await saveGlobalSettings({ serverUrl, apiKey: "" }).then(() => true, (err: unknown) => {
+	const clearing = saveGlobalSettings({ serverUrl, apiKey: "" });
+	// Read before the write finishes, so a change made meanwhile isn't counted as this Log out's.
+	const clearedRevision = getStoredSettings().keyRevision;
+	const cleared = await clearing.then(() => true, (err: unknown) => {
 		streamDeck.logger.error(`Couldn't clear the login from the settings: ${String(err)}`);
 		return false;
 	});
-	const clearedRevision = getStoredSettings().keyRevision;
 	// The revocation mustn't depend on the panel hearing about it.
 	const revoking = revokeKey(loginServerUrl, apiKey);
 	await send({ event: "authState", status: "loggedOut", settingsChanged: true }).catch((err: unknown) => {

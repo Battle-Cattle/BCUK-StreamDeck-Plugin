@@ -362,6 +362,28 @@ describe("log out", () => {
 		expect(getStoredSettings()).toMatchObject(expected);
 	});
 
+	it("leaves a change made while the failing clear was being written", async () => {
+		let failWrite = () => {};
+		vi.mocked(streamDeck.settings.setGlobalSettings).mockImplementationOnce(
+			() => new Promise<void>((_resolve, reject) => {
+				failWrite = () => reject(new Error("not saved"));
+			}),
+		);
+		const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+		try {
+			const attempt = panel("logOut");
+			await vi.waitFor(() => expect(getStoredSettings().apiKey).toBe(""));
+			await saveGlobalSettings({ serverUrl: bot.url, apiKey: "newer", loginServerUrl: bot.url });
+			await saveGlobalSettings({ serverUrl: bot.url, apiKey: "" });
+			failWrite();
+			await attempt;
+		} finally {
+			spy.mockRestore();
+		}
+
+		expect(getStoredSettings().apiKey).toBe("");
+	});
+
 	it("revokes the key when the panel can't be told", async () => {
 		vi.mocked(streamDeck.ui.sendToPropertyInspector).mockRejectedValueOnce(new Error("closed"));
 
