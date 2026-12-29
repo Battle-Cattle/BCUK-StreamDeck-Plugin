@@ -518,6 +518,14 @@ describe("connection section", () => {
 		expect({ ...page.saveGlobal() }).toEqual({ ...login, serverUrl: "https://other.example" });
 	});
 
+	it("sends back the key revision it read, so the plugin can spot an out-of-date save", () => {
+		const { pi: page, el } = loadConnectionPage();
+		page.receiveGlobalSettings({ ...login, keyRevision: 3 });
+		el("serverUrl").value = "https://other.example";
+
+		expect({ ...page.saveGlobal() }).toEqual({ ...login, serverUrl: "https://other.example", keyRevision: 3 });
+	});
+
 	it("replaces a login key with one typed into the field", () => {
 		const { pi: page, el } = loadConnectionPage();
 		page.receiveGlobalSettings(login);

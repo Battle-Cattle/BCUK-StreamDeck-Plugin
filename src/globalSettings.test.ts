@@ -161,35 +161,39 @@ describe("a panel save made from an outdated copy", () => {
 
 	it.each([
 		["no key, from before the first login", { apiKey: "" }],
-		["the login key that was replaced", { apiKey: "old-login", loginServerUrl: "https://a.example" }],
+		["a pasted key that login replaced", { apiKey: "pasted" }],
+		["the login key that was replaced", { apiKey: "old-login", loginServerUrl: "https://a.example", keyRevision: 1 }],
 	])("keeps the login and takes the Server URL when it carries %s", async (_what, outdated) => {
 		const save = panelSaves();
 		await saveGlobalSettings({ ...loggedIn, apiKey: "old-login" });
 		await saveGlobalSettings(loggedIn);
+		const { keyRevision } = getStoredSettings();
 
 		save({ ...outdated, serverUrl: "https://b.example" });
 
-		expect(getStoredSettings()).toEqual({ ...loggedIn, serverUrl: "https://b.example" });
+		expect(getStoredSettings()).toEqual({ ...loggedIn, serverUrl: "https://b.example", keyRevision });
 		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
 	});
 
 	it("doesn't bring a logged-out key back", async () => {
 		const save = panelSaves();
 		await saveGlobalSettings(loggedIn);
+		const before = getStoredSettings();
 		await saveGlobalSettings({ serverUrl: "https://a.example", apiKey: "" });
 
-		save(loggedIn);
+		save(before);
 
 		expect(getStoredSettings().apiKey).toBe("");
 	});
 
-	it("takes a newly pasted key", async () => {
+	it("takes a key pasted into an up-to-date panel", async () => {
 		const save = panelSaves();
 		await saveGlobalSettings(loggedIn);
+		const { keyRevision } = getStoredSettings();
 
-		save({ serverUrl: "https://a.example", apiKey: "pasted" });
+		save({ serverUrl: "https://a.example", apiKey: "pasted", keyRevision });
 
-		expect(getStoredSettings()).toEqual({ serverUrl: "https://a.example", apiKey: "pasted" });
+		expect(getStoredSettings()).toEqual({ serverUrl: "https://a.example", apiKey: "pasted", keyRevision });
 	});
 
 	it("logs a correction it couldn't write", async () => {

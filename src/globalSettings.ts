@@ -12,6 +12,11 @@ export interface GlobalSettings extends JsonObject {
 	 * it is ever sent to. Absent for a pasted key.
 	 */
 	loginServerUrl?: string;
+	/**
+	 * Counts the plugin's own changes to `apiKey`. A settings panel sends back the one it last read,
+	 * so a save made from a copy that predates such a change can be told apart. Absent until the first.
+	 */
+	keyRevision?: number;
 }
 
 let globalSettings: GlobalSettings = { serverUrl: "", apiKey: "" };
@@ -46,30 +51,20 @@ export function initGlobalSettings(): void {
 const loginIssuers = new Map<string, string>();
 
 /**
- * Takes a settings panel's save. One made from a copy that predates a Log in or Log out would undo
- * it, so only its Server URL is kept, and the corrected settings are written back.
+ * Takes a settings panel's save. One made from a copy that predates the plugin's last key change
+ * (a Log in or Log out) would undo it, so only its Server URL is kept, and the corrected settings
+ * are written back.
  * @param raw The settings the panel saved.
  */
 function receiveSave(raw: JsonObject): void {
 	const saved = readGlobalSettings(raw);
-	if (!hasOutdatedKey(saved)) {
+	if ((saved.keyRevision ?? 0) >= (globalSettings.keyRevision ?? 0)) {
 		applyGlobalSettings(raw);
 		return;
 	}
 	void saveGlobalSettings({ ...globalSettings, serverUrl: saved.serverUrl }).catch((err: unknown) => {
 		streamDeck.logger.error(`Couldn't restore the login in the settings: ${String(err)}`);
 	});
-}
-
-/**
- * Whether saved settings carry a key that has since been replaced: an earlier login key, or no key
- * while logged in (a panel can't remove a login key; only Log out does).
- * @param saved The settings a panel saved.
- * @returns True when the panel's copy was out of date.
- */
-function hasOutdatedKey(saved: GlobalSettings): boolean {
-	if (saved.apiKey === globalSettings.apiKey) return false;
-	return saved.apiKey === "" ? globalSettings.loginServerUrl !== undefined : loginIssuers.has(saved.apiKey);
 }
 
 /**
@@ -149,8 +144,11 @@ export function getStoredSettings(): GlobalSettings {
  * @returns Resolves once Stream Deck has been sent them.
  */
 export async function saveGlobalSettings(settings: GlobalSettings): Promise<void> {
-	applyGlobalSettings(settings);
-	await streamDeck.settings.setGlobalSettings(settings);
+	const next = { ...settings };
+	const revision = (globalSettings.keyRevision ?? 0) + (next.apiKey === globalSettings.apiKey ? 0 : 1);
+	if (revision > 0) next.keyRevision = revision;
+	applyGlobalSettings(next);
+	await streamDeck.settings.setGlobalSettings(next);
 }
 
 /**
@@ -165,5 +163,6 @@ export function readGlobalSettings(raw: JsonObject): GlobalSettings {
 		apiKey: typeof raw.apiKey === "string" ? raw.apiKey : "",
 	};
 	if (typeof raw.loginServerUrl === "string" && raw.loginServerUrl) settings.loginServerUrl = raw.loginServerUrl;
+	if (typeof raw.keyRevision === "number") settings.keyRevision = raw.keyRevision;
 	return settings;
 }

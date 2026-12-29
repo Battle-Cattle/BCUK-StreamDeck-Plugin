@@ -226,7 +226,7 @@ function applyGlobalSettings(s) {
  * Reads raw global settings, ignoring fields of the wrong type. Must match the plugin's
  * readGlobalSettings (src/globalSettings.ts): src/piCommon.test.ts runs the same cases against both.
  * @param {object} raw Settings as stored by Stream Deck.
- * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string}} The trimmed Server URL
+ * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The trimmed Server URL
  *   and the API key, each empty if unset, and `loginServerUrl` when the key came from a login.
  */
 function readGlobalSettings(raw) {
@@ -235,6 +235,7 @@ function readGlobalSettings(raw) {
 		apiKey: typeof raw.apiKey === "string" ? raw.apiKey : "",
 	};
 	if (typeof raw.loginServerUrl === "string" && raw.loginServerUrl) settings.loginServerUrl = raw.loginServerUrl;
+	if (typeof raw.keyRevision === "number") settings.keyRevision = raw.keyRevision;
 	return settings;
 }
 
@@ -243,13 +244,15 @@ function readGlobalSettings(raw) {
  * whole object, so every field is sent). An empty key field keeps a login key, which the field
  * never shows; typing a key replaces it. Nothing is sent for an unedited form: this page's copy
  * may not have caught up with a key the plugin has just saved.
- * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string}} The saved settings.
+ * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The saved settings.
  */
 function saveGlobal() {
 	const serverUrl = document.getElementById("serverUrl").value.trim();
 	const apiKey = document.getElementById("apiKey").value.trim();
-	const { loginServerUrl } = globals;
+	const { loginServerUrl, keyRevision } = globals;
 	const next = !apiKey && loginServerUrl ? { serverUrl, apiKey: globals.apiKey, loginServerUrl } : { serverUrl, apiKey };
+	// Sent back as read, so the plugin can tell that this copy is out of date.
+	if (keyRevision !== undefined) next.keyRevision = keyRevision;
 	const edited = next.serverUrl !== globals.serverUrl || next.apiKey !== globals.apiKey;
 	globals = next;
 	if (edited) send("setGlobalSettings", globals);

@@ -45,7 +45,7 @@ describe("log in", () => {
 	it("saves the key with the server that issued it and says who is logged in", async () => {
 		await panel("logIn");
 
-		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "key-1", loginServerUrl: bot.url });
+		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "key-1", loginServerUrl: bot.url, keyRevision: expect.any(Number) });
 		expect(streamDeck.settings.setGlobalSettings).toHaveBeenLastCalledWith(getStoredSettings());
 		expect(states()).toEqual([
 			{ event: "authState", status: "loggingIn" },
@@ -141,7 +141,7 @@ describe("log in", () => {
 		await bot.browser(url);
 		await attempt;
 
-		expect(getStoredSettings()).toEqual(edited);
+		expect(getStoredSettings()).toEqual(expect.objectContaining(edited));
 		expect(lastState()).toMatchObject({ status: "loggedOut", message: expect.stringContaining("nothing was saved") });
 		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
 	});
@@ -159,7 +159,7 @@ describe("log in", () => {
 
 		await panel("logIn");
 
-		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "" });
+		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "", keyRevision: expect.any(Number) });
 		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", message: "not saved" });
 		await vi.waitFor(() => expect(bot.keys.size).toBe(0));
 	});
@@ -277,7 +277,7 @@ describe("log out", () => {
 		await panel("logOut");
 
 		expect(bot.keys.size).toBe(0);
-		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "" });
+		expect(getStoredSettings()).toEqual({ serverUrl: bot.url, apiKey: "", keyRevision: expect.any(Number) });
 		expect(lastState()).toEqual({ event: "authState", status: "loggedOut", settingsChanged: true });
 	});
 
