@@ -11,8 +11,9 @@ let ws = null;
 let context = null;
 let globals = { serverUrl: "", apiKey: "" };
 // Names the settings last read, so the plugin can refuse every later save built on a refused one.
-// Saves made before the first read are built on a copy too, so it starts with a name.
 let copyId = newCopyId();
+// Nothing is saved before the first read, as the empty form would overwrite what's stored.
+let settingsRead = false;
 // The handler setupCatalogPage registered for the plugin's list messages, if the page has one.
 let catalogMessageHandler = null;
 // Whether the plugin has been asked for the login state since the page opened.
@@ -245,6 +246,7 @@ function newCopyId() {
 function applyGlobalSettings(s) {
 	const previous = globals;
 	copyId = newCopyId();
+	settingsRead = true;
 	globals = readGlobalSettings(s);
 	showField("serverUrl", previous.serverUrl, globals.serverUrl);
 	showField("apiKey", shownKey(previous), shownKey(globals));
@@ -292,10 +294,12 @@ function readGlobalSettings(raw) {
  * Asks the plugin to save the form's connection fields as the plugin-wide settings. The page never
  * writes them itself, so an out-of-date copy can't be stored. An empty key field keeps a login key, which the field
  * never shows; typing a key replaces it. Nothing is sent for an unedited form: this page's copy
- * may not have caught up with a key the plugin has just saved.
+ * may not have caught up with a key the plugin has just saved. Nor before the settings are read,
+ * when an edit is left in the form to be saved afterwards.
  * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The saved settings.
  */
 function saveGlobal() {
+	if (!settingsRead) return globals;
 	const serverUrl = document.getElementById("serverUrl").value.trim();
 	const apiKey = document.getElementById("apiKey").value.trim();
 	const { loginServerUrl, keyRevision } = globals;

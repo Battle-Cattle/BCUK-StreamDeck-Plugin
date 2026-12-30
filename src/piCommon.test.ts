@@ -203,6 +203,8 @@ describe("setupCatalogPage", () => {
 	it("saves the form's connection and asks the plugin to refetch with it when refresh is clicked", () => {
 		const { pi, el, sent } = loadPage(ids);
 		pi.setupCatalogPage(catalogOptions());
+		(pi as unknown as { receiveGlobalSettings: (s: object) => void }).receiveGlobalSettings({});
+		sent.length = 0;
 		el("serverUrl").value = " https://bot.example ";
 		el("apiKey").value = "k";
 
@@ -540,6 +542,20 @@ describe("connection section", () => {
 		});
 	});
 
+	it("saves nothing before the settings are read, and keeps the edit to save afterwards", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		el("serverUrl").value = "https://early.example";
+
+		page.saveGlobal();
+
+		expect(requests().filter((r) => r?.event === "saveConnection")).toEqual([]);
+
+		page.receiveGlobalSettings(login);
+
+		expect(page.saveGlobal().serverUrl).toBe("https://early.example");
+		expect(requests().filter((r) => r?.event === "saveConnection")).toHaveLength(1);
+	});
+
 	it("takes the new key revision from the plugin's answer, leaving the form alone", () => {
 		const { pi: page, el, sent, requests } = loadConnectionPage();
 		page.receiveGlobalSettings(login);
@@ -625,7 +641,9 @@ describe("connection section", () => {
 	});
 
 	it("checks the login again when a field is edited", () => {
-		const { el, requests } = loadConnectionPage();
+		const { pi: page, el, sent, requests } = loadConnectionPage();
+		page.receiveGlobalSettings({});
+		sent.length = 0;
 		el("serverUrl").value = "https://bot.example";
 
 		el("serverUrl").listeners.change!(); // pi-common.js adds it on load.
@@ -666,6 +684,8 @@ describe("connection section", () => {
 
 	it("saves the form, then logs in or out with the button", () => {
 		const { pi: page, el, sent } = loadConnectionPage();
+		page.receiveGlobalSettings({});
+		sent.length = 0;
 		el("serverUrl").value = "https://bot.example";
 
 		el("authBtn").listeners.click!(); // pi-connection.js adds it on load.
