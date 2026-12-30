@@ -672,14 +672,24 @@ describe("connection section", () => {
 	});
 
 	it("doesn't save an unedited form over a key the plugin may have just saved", () => {
-		const { el, sent } = loadConnectionPage();
-		el("serverUrl").value = "https://bot.example";
+		const { pi: page, el, sent } = loadConnectionPage();
+		page.receiveGlobalSettings(login);
+		el("serverUrl").value = "https://other.example";
 		el("authBtn").listeners.click!();
 		sent.length = 0;
 
 		el("authBtn").listeners.click!();
 
 		expect(sent.map((m) => m.payload?.event)).not.toContain("saveConnection");
+	});
+
+	it("keeps the Log in button off until the settings are read", () => {
+		const { pi: page, el } = loadConnectionPage();
+		expect((el("authBtn") as { disabled?: boolean }).disabled).toBe(true);
+
+		page.receiveGlobalSettings(login);
+
+		expect((el("authBtn") as { disabled?: boolean }).disabled).toBe(false);
 	});
 
 	it("saves the form, then logs in or out with the button", () => {

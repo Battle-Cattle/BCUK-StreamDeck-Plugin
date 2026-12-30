@@ -247,6 +247,8 @@ function applyGlobalSettings(s) {
 	const previous = globals;
 	copyId = newCopyId();
 	settingsRead = true;
+	const authButton = document.getElementById("authBtn");
+	if (authButton) authButton.disabled = false;
 	globals = readGlobalSettings(s);
 	showField("serverUrl", previous.serverUrl, globals.serverUrl);
 	showField("apiKey", shownKey(previous), shownKey(globals));
