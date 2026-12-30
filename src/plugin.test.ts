@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { streamDeckModuleMock } from "./test-utils/streamdeckMock";
 
 vi.mock("@elgato/streamdeck", () => streamDeckModuleMock());
-vi.mock("./globalSettings", () => ({ initGlobalSettings: vi.fn(), onGlobalSettingsChanged: vi.fn() }));
+vi.mock("./globalSettings", () => ({ initGlobalSettings: vi.fn(), onGlobalSettingsChanged: vi.fn(), onSaveStatusChanged: vi.fn() }));
+vi.mock("./revocations", () => ({ initRevocations: vi.fn(), hasUnconfirmedRevocations: vi.fn(), onRevocationStatusChanged: vi.fn() }));
 vi.mock("./actions/play-sfx", () => ({ PlaySfxAction: class {} }));
 vi.mock("./actions/join-voice", () => ({ JoinVoiceAction: class {} }));
 vi.mock("./actions/leave-voice", () => ({ LeaveVoiceAction: class {} }));
@@ -13,6 +14,7 @@ vi.mock("./actions/play-shared-video", () => ({ PlaySharedVideoAction: class {} 
 
 import streamDeck from "@elgato/streamdeck";
 import { initGlobalSettings } from "./globalSettings";
+import { initRevocations } from "./revocations";
 
 /** Imports plugin.ts afresh, so its start-up code runs again, and waits for its connect handling. */
 async function startPlugin(): Promise<void> {
@@ -32,6 +34,7 @@ describe("plugin start-up", () => {
 		await startPlugin();
 
 		expect(initGlobalSettings).toHaveBeenCalledOnce();
+		expect(initRevocations).toHaveBeenCalledOnce();
 		expect(streamDeck.actions.registerAction).toHaveBeenCalledTimes(7);
 		expect(streamDeck.connect).toHaveBeenCalledOnce();
 		expect(streamDeck.logger.error).not.toHaveBeenCalled();

@@ -203,6 +203,8 @@ describe("setupCatalogPage", () => {
 	it("saves the form's connection and asks the plugin to refetch with it when refresh is clicked", () => {
 		const { pi, el, sent } = loadPage(ids);
 		pi.setupCatalogPage(catalogOptions());
+		(pi as unknown as { receiveGlobalSettings: (s: object) => void }).receiveGlobalSettings({});
+		sent.length = 0;
 		el("serverUrl").value = " https://bot.example ";
 		el("apiKey").value = "k";
 
@@ -212,7 +214,7 @@ describe("setupCatalogPage", () => {
 
 		expect(el("refreshBtn").disabled).toBe(true);
 		expect(el("status").textContent).toBe("Fetching commands…");
-		expect(sent.map((m) => m.event)).toEqual(["setGlobalSettings", "sendToPlugin"]);
+		expect(sent.map((m) => (m.payload as { event: string }).event)).toEqual(["saveConnection", "refreshCommands"]);
 		expect({ ...sent[1]?.payload as object }).toEqual({ event: "refreshCommands", serverUrl: "https://bot.example", apiKey: "k" });
 	});
 });
@@ -526,21 +528,130 @@ describe("connection section", () => {
 		expect({ ...page.saveGlobal() }).toEqual({ ...login, serverUrl: "https://other.example", keyRevision: 3 });
 	});
 
+	it("asks the plugin to save, never writing the settings itself", () => {
+		const { pi: page, el, sent } = loadConnectionPage();
+		page.receiveGlobalSettings({ ...login, keyRevision: 3 });
+		sent.length = 0;
+		el("serverUrl").value = "https://other.example";
+
+		page.saveGlobal();
+
+		expect(sent.map((m) => m.event)).toEqual(["sendToPlugin"]);
+		expect({ ...sent[0]?.payload }).toEqual({
+			event: "saveConnection", serverUrl: "https://other.example", apiKey: "secret", keyRevision: 3, copy: expect.any(String),
+		});
+	});
+
+	it("saves nothing before the settings are read, and keeps the edit to save afterwards", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		el("serverUrl").value = "https://early.example";
+
+		page.saveGlobal();
+
+		expect(requests().filter((r) => r?.event === "saveConnection")).toEqual([]);
+
+		page.receiveGlobalSettings(login);
+
+		expect(page.saveGlobal().serverUrl).toBe("https://early.example");
+		expect(requests().filter((r) => r?.event === "saveConnection")).toHaveLength(1);
+	});
+
+	it("takes the new key revision from the plugin's answer, leaving the form alone", () => {
+		const { pi: page, el, sent, requests } = loadConnectionPage();
+		page.receiveGlobalSettings(login);
+		el("serverUrl").value = "https://typed.example";
+		page.saveGlobal();
+		const copy = requests().find((r) => r?.event === "saveConnection")?.copy;
+		sent.length = 0;
+		el("serverUrl").value = "typing";
+
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4, copy });
+
+		expect(sent).toEqual([]);
+		expect(el("serverUrl").value).toBe("typing");
+		expect(page.saveGlobal().keyRevision).toBe(4);
+	});
+
+	it("ignores the revision in an answer to another copy", () => {
+		const { pi: page } = loadConnectionPage();
+		page.receiveGlobalSettings({ ...login, keyRevision: 3 });
+
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4, copy: "another panel's" });
+
+		expect(page.saveGlobal().keyRevision).toBe(3);
+	});
+
+	it("reads the settings again after a save the plugin found out of date", () => {
+		const { pi: page, sent } = loadConnectionPage();
+
+		page.handlePluginMessage({ event: "settingsSaved", stale: true });
+
+		expect(sent.map((m) => m.event)).toEqual(["getGlobalSettings"]);
+	});
+
+	it("counts its own key change, so a second edit before the reply isn't out of date", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		page.receiveGlobalSettings({ serverUrl: login.serverUrl, apiKey: "old", keyRevision: 3 });
+		for (const apiKey of ["first", "second"]) {
+			el("apiKey").value = apiKey;
+			page.saveGlobal();
+		}
+		const copy = requests().find((r) => r?.event === "saveConnection")?.copy;
+		page.handlePluginMessage({ event: "settingsSaved", keyRevision: 4, copy });
+
+		const saves = requests().filter((r) => r?.event === "saveConnection");
+		expect(saves.map((r) => r?.keyRevision)).toEqual([3, 4]);
+		expect(page.saveGlobal().keyRevision).toBe(5);
+	});
+
+	it("names the same copy of the settings in each save until it reads them again", () => {
+		const { pi: page, el, requests } = loadConnectionPage();
+		const edit = (url: string) => {
+			el("serverUrl").value = url;
+			page.saveGlobal();
+		};
+		page.receiveGlobalSettings(login);
+		edit("https://one.example");
+		edit("https://two.example");
+		page.receiveGlobalSettings(login);
+		edit("https://three.example");
+
+		const copies = requests().filter((r) => r?.event === "saveConnection").map((r) => r?.copy);
+		expect(copies[0]).toBe(copies[1]);
+		expect(copies[2]).not.toBe(copies[1]);
+	});
+
+	it("keeps an unsaved edit when the settings are read again", () => {
+		const { pi: page, el } = loadConnectionPage();
+		page.receiveGlobalSettings({ serverUrl: "https://a.example", apiKey: "old" });
+		el("serverUrl").value = "https://typing.example";
+
+		page.receiveGlobalSettings({ serverUrl: "https://b.example", apiKey: "new" });
+
+		expect(el("serverUrl").value).toBe("https://typing.example");
+		expect(el("apiKey").value).toBe("new");
+	});
+
 	it("replaces a login key with one typed into the field", () => {
 		const { pi: page, el } = loadConnectionPage();
 		page.receiveGlobalSettings(login);
 		el("apiKey").value = " pasted ";
 
-		expect({ ...page.saveGlobal() }).toEqual({ serverUrl: login.serverUrl, apiKey: "pasted" });
+		expect({ ...page.saveGlobal() }).toEqual({ serverUrl: login.serverUrl, apiKey: "pasted", keyRevision: 1 });
 	});
 
 	it("checks the login again when a field is edited", () => {
-		const { el, requests } = loadConnectionPage();
+		const { pi: page, el, sent, requests } = loadConnectionPage();
+		page.receiveGlobalSettings({});
+		sent.length = 0;
 		el("serverUrl").value = "https://bot.example";
 
 		el("serverUrl").listeners.change!(); // pi-common.js adds it on load.
 
-		expect(requests()).toEqual([{ event: "getAuthState", serverUrl: "https://bot.example", apiKey: "" }]);
+		expect(requests()).toEqual([
+			{ event: "saveConnection", serverUrl: "https://bot.example", apiKey: "", copy: expect.stringMatching(/./) },
+			{ event: "getAuthState", serverUrl: "https://bot.example", apiKey: "" },
+		]);
 	});
 
 	it.each([
@@ -561,18 +672,30 @@ describe("connection section", () => {
 	});
 
 	it("doesn't save an unedited form over a key the plugin may have just saved", () => {
-		const { el, sent } = loadConnectionPage();
-		el("serverUrl").value = "https://bot.example";
+		const { pi: page, el, sent } = loadConnectionPage();
+		page.receiveGlobalSettings(login);
+		el("serverUrl").value = "https://other.example";
 		el("authBtn").listeners.click!();
 		sent.length = 0;
 
 		el("authBtn").listeners.click!();
 
-		expect(sent.map((m) => m.event)).not.toContain("setGlobalSettings");
+		expect(sent.map((m) => m.payload?.event)).not.toContain("saveConnection");
+	});
+
+	it("keeps the Log in button off until the settings are read", () => {
+		const { pi: page, el } = loadConnectionPage();
+		expect((el("authBtn") as { disabled?: boolean }).disabled).toBe(true);
+
+		page.receiveGlobalSettings(login);
+
+		expect((el("authBtn") as { disabled?: boolean }).disabled).toBe(false);
 	});
 
 	it("saves the form, then logs in or out with the button", () => {
 		const { pi: page, el, sent } = loadConnectionPage();
+		page.receiveGlobalSettings({});
+		sent.length = 0;
 		el("serverUrl").value = "https://bot.example";
 
 		el("authBtn").listeners.click!(); // pi-connection.js adds it on load.
@@ -580,7 +703,7 @@ describe("connection section", () => {
 		el("authBtn").listeners.click!();
 
 		expect(sent.map((m) => m.payload?.event ?? m.event)).toEqual([
-			"setGlobalSettings", "logIn", "logOut",
+			"saveConnection", "logIn", "logOut",
 		]);
 	});
 

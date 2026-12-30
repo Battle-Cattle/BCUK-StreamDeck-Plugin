@@ -10,6 +10,10 @@
 let ws = null;
 let context = null;
 let globals = { serverUrl: "", apiKey: "" };
+// Names the settings last read, so the plugin can refuse every later save built on a refused one.
+let copyId = newCopyId();
+// Nothing is saved before the first read, as the empty form would overwrite what's stored.
+let settingsRead = false;
 // The handler setupCatalogPage registered for the plugin's list messages, if the page has one.
 let catalogMessageHandler = null;
 // Whether the plugin has been asked for the login state since the page opened.
@@ -91,11 +95,27 @@ function handleAuthState(state) {
 }
 
 /**
+ * Takes the plugin's answer to a save: the new key revision, or, for a save made from an
+ * out-of-date copy, a request for the settings as they are now.
+ * @param {{stale?: boolean, keyRevision?: number, copy?: string}} reply The plugin's settingsSaved message.
+ */
+function handleSettingsSaved(reply) {
+	if (reply.stale) send("getGlobalSettings");
+	// A reply to an earlier save mustn't take back the revision a later one has counted.
+	// Nor may a reply to another panel, or to an older copy, move this one's on.
+	else if (reply.copy === copyId) globals.keyRevision = Math.max(globals.keyRevision || 0, reply.keyRevision);
+}
+
+/**
  * Passes a plugin message to the catalog set up by {@link setupCatalogPage} and to the page's own
  * onPluginMessage hook, whichever the page has.
  * @param {object} payload The plugin's message.
  */
 function handlePluginMessage(payload) {
+	if (payload.event === "settingsSaved") {
+		handleSettingsSaved(payload);
+		return;
+	}
 	if (payload.event === "authState") {
 		handleAuthState(payload);
 		return;
@@ -211,20 +231,53 @@ function groupByField(items, key) {
 }
 
 /**
- * Shows the stored global settings in the connection fields.
+ * A name for a newly read copy of the settings.
+ * @returns {string} One no other copy has.
+ */
+function newCopyId() {
+	return `${Date.now()}-${Math.random()}`;
+}
+
+/**
+ * Shows the stored global settings in the connection fields, leaving a field the user has edited
+ * and not yet saved.
  * @param {object} s The stored global settings.
  */
 function applyGlobalSettings(s) {
+	const previous = globals;
+	copyId = newCopyId();
+	settingsRead = true;
+	const authButton = document.getElementById("authBtn");
+	if (authButton) authButton.disabled = false;
 	globals = readGlobalSettings(s);
-	document.getElementById("serverUrl").value = globals.serverUrl;
-	// A login key is never shown.
-	document.getElementById("apiKey").value = globals.loginServerUrl ? "" : globals.apiKey;
+	showField("serverUrl", previous.serverUrl, globals.serverUrl);
+	showField("apiKey", shownKey(previous), shownKey(globals));
 	updateUrlWarning();
 }
 
 /**
- * Reads raw global settings, ignoring fields of the wrong type. Must match the plugin's
- * readGlobalSettings (src/globalSettings.ts): src/piCommon.test.ts runs the same cases against both.
+ * What the key field shows for some settings: a login key is never shown.
+ * @param {{apiKey: string, loginServerUrl?: string}} settings The settings.
+ * @returns {string} The pasted key, or an empty string.
+ */
+function shownKey(settings) {
+	return settings.loginServerUrl ? "" : settings.apiKey;
+}
+
+/**
+ * Replaces a field's value, unless it holds an edit that hasn't been saved.
+ * @param {string} id The field's element id.
+ * @param {string} previous What the field held when last read or saved.
+ * @param {string} next What to show.
+ */
+function showField(id, previous, next) {
+	const field = document.getElementById(id);
+	if (field.value.trim() === previous) field.value = next;
+}
+
+/**
+ * Reads the connection fields of raw global settings, ignoring fields of the wrong type. Must match
+ * the plugin's readGlobalSettings (src/globalSettings.ts): src/piCommon.test.ts runs the same cases against both.
  * @param {object} raw Settings as stored by Stream Deck.
  * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The trimmed Server URL
  *   and the API key, each empty if unset, and `loginServerUrl` when the key came from a login.
@@ -240,22 +293,27 @@ function readGlobalSettings(raw) {
 }
 
 /**
- * Saves the form's connection fields as the plugin-wide settings (setGlobalSettings replaces the
- * whole object, so every field is sent). An empty key field keeps a login key, which the field
+ * Asks the plugin to save the form's connection fields as the plugin-wide settings. The page never
+ * writes them itself, so an out-of-date copy can't be stored. An empty key field keeps a login key, which the field
  * never shows; typing a key replaces it. Nothing is sent for an unedited form: this page's copy
- * may not have caught up with a key the plugin has just saved.
+ * may not have caught up with a key the plugin has just saved. Nor before the settings are read,
+ * when an edit is left in the form to be saved afterwards.
  * @returns {{serverUrl: string, apiKey: string, loginServerUrl?: string, keyRevision?: number}} The saved settings.
  */
 function saveGlobal() {
+	if (!settingsRead) return globals;
 	const serverUrl = document.getElementById("serverUrl").value.trim();
 	const apiKey = document.getElementById("apiKey").value.trim();
 	const { loginServerUrl, keyRevision } = globals;
 	const next = !apiKey && loginServerUrl ? { serverUrl, apiKey: globals.apiKey, loginServerUrl } : { serverUrl, apiKey };
 	// Sent back as read, so the plugin can tell that this copy is out of date.
 	if (keyRevision !== undefined) next.keyRevision = keyRevision;
-	const edited = next.serverUrl !== globals.serverUrl || next.apiKey !== globals.apiKey;
+	const rekeyed = next.apiKey !== globals.apiKey;
+	const edited = rekeyed || next.serverUrl !== globals.serverUrl;
 	globals = next;
-	if (edited) send("setGlobalSettings", globals);
+	if (edited) sendToPlugin({ event: "saveConnection", serverUrl, apiKey: next.apiKey, keyRevision, copy: copyId });
+	// The plugin counts each key change once, so a second edit before its reply isn't out of date.
+	if (rekeyed) globals.keyRevision = (keyRevision || 0) + 1;
 	updateUrlWarning();
 	return globals;
 }

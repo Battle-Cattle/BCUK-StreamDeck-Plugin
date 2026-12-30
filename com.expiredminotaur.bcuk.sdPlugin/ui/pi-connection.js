@@ -52,6 +52,9 @@ function showAuthState(state) {
 	if (state.status === "apiKey") document.getElementById("apiKeySection").open = true;
 }
 
+// Off until pi-common.js has read the settings: before that there is no saved Server URL to use.
+document.getElementById("authBtn").disabled = true;
+
 document.getElementById("authBtn").addEventListener("click", () => {
 	// Save first, so the plugin logs in to the Server URL shown.
 	saveGlobal();

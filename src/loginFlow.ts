@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import streamDeck from "@elgato/streamdeck";
-import { checkKey, loginWithBrowser, revokeKey } from "./appLogin";
+import { checkKey, loginWithBrowser } from "./appLogin";
 import {
 	abandonAttempt,
 	checkedState,
@@ -15,10 +15,13 @@ import {
 import {
 	connectionFor,
 	type GlobalSettings,
+	getAcceptedKey,
 	getKeyChanges,
 	getStoredSettings,
+	persistSettings,
 	saveGlobalSettings,
 } from "./globalSettings";
+import { discardKey, revokeNow } from "./revocations";
 import { isPlainHttpToRemote, normalizeServerUrl } from "./serverUrl";
 
 /**
@@ -34,30 +37,21 @@ async function storeLogin(baseUrl: string, apiKey: string): Promise<GlobalSettin
 	try {
 		await saveGlobalSettings({ serverUrl, apiKey, loginServerUrl: baseUrl });
 	} catch (err) {
-		void revokeKey(baseUrl, apiKey);
+		// A newer write that Stream Deck accepted holds the key, so the login is stored after all.
+		if (getAcceptedKey() === apiKey) return old;
 		// Unless something newer (e.g. Log out) has been saved meanwhile. This restores the cached
 		// copy even if the write fails too.
 		const current = getStoredSettings();
 		if (current.apiKey === apiKey) {
 			// A Server URL edited while the write was pending is kept.
 			const kept = current.serverUrl === serverUrl ? old.serverUrl : current.serverUrl;
-			await saveGlobalSettings({ ...old, serverUrl: kept }).catch(() => {});
+			await saveGlobalSettings({ ...old, serverUrl: kept }).catch(() => void persistSettings());
 		}
+		// Whatever replaced the new key, here or meanwhile, left it to be revoked.
+		void revokeNow(apiKey);
 		throw err;
 	}
 	return old;
-}
-
-/**
- * Revokes the login key a new login replaced. A pasted key is left alone, as other computers may
- * be using it.
- * @param old The settings from before the login.
- * @returns A notice when the old key may still work, otherwise undefined.
- */
-async function revokeReplaced(old: GlobalSettings): Promise<string | undefined> {
-	if (!old.loginServerUrl || !old.apiKey || await revokeKey(old.loginServerUrl, old.apiKey)) return undefined;
-	streamDeck.logger.warn("Couldn't revoke the key the new login replaced.");
-	return "Your previous key couldn't be revoked: it may still be listed on that server's API Keys page.";
 }
 
 /**
@@ -83,22 +77,29 @@ function connectionChanged(baseUrl: string, start: GlobalSettings): boolean {
  */
 async function finishLogin(baseUrl: string, apiKey: string, start: GlobalSettings): Promise<void> {
 	if (connectionChanged(baseUrl, start)) {
-		void revokeKey(baseUrl, apiKey);
+		void discardKey(baseUrl, apiKey);
 		const message = "The connection changed while you were logging in, so nothing was saved. Log in again.";
 		await sendCurrentState(getStoredSettings(), { message });
 		return;
 	}
 	const old = await storeLogin(baseUrl, apiKey);
-	const [check, notice] = await Promise.all([checkKey(baseUrl, apiKey), revokeReplaced(old)]);
+	// The replaced login is revoked; a pasted key isn't pending, as other computers may be using it.
+	const revoked = revokeNow(old.apiKey);
+	// A key logged out or replaced while it was being stored is sent nowhere, not even to be checked.
+	if (getStoredSettings().apiKey !== apiKey) {
+		await revoked;
+		return;
+	}
+	const [check] = await Promise.all([checkKey(baseUrl, apiKey), revoked]);
 	// Log out, a pasted key or another Log in may have happened while the bot was answering. A mere
 	// status check mustn't stop this state, as only it tells the panel to reload its list.
 	if (loginPending() || getStoredSettings().apiKey !== apiKey) return;
 	// A Server URL edit meanwhile means this login no longer describes the connection.
 	if (normalizeServerUrl(getStoredSettings().serverUrl) !== baseUrl) {
-		await sendCurrentState(getStoredSettings(), { message: notice });
+		await sendCurrentState(getStoredSettings());
 		return;
 	}
-	await send(withExtra(checkedState("loggedIn", check), { message: notice, justLoggedIn: true }));
+	await send(withExtra(checkedState("loggedIn", check), { justLoggedIn: true }));
 }
 
 /**
@@ -140,7 +141,7 @@ export async function logIn(panel: PanelConnection): Promise<void> {
 		});
 		// Abandoned during the exchange: nothing will use this key, so don't leave it behind.
 		if (attempt.signal.aborted) {
-			void revokeKey(baseUrl, apiKey);
+			void discardKey(baseUrl, apiKey);
 			return;
 		}
 		endAttempt(attempt);
@@ -158,8 +159,9 @@ export async function logIn(panel: PanelConnection): Promise<void> {
 }
 
 /**
- * Clears the login key, then revokes it on the bot; it stays cleared if the bot can't be reached.
- * If neither works, the login is put back so Log out can be tried again.
+ * Clears the login key, then revokes it on the bot; it stays cleared if the bot can't be reached,
+ * and the revocation is retried. If neither the clear is stored nor the bot reached, the login is
+ * put back so Log out can be tried again.
  * @returns Resolves once the outcome is sent.
  */
 export async function logOut(): Promise<void> {
@@ -179,7 +181,7 @@ export async function logOut(): Promise<void> {
 		return false;
 	});
 	// The revocation mustn't depend on the panel hearing about it.
-	const revoking = revokeKey(loginServerUrl, apiKey);
+	const revoking = revokeNow(apiKey);
 	await send({ event: "authState", status: "loggedOut", settingsChanged: true }).catch((err: unknown) => {
 		streamDeck.logger.warn(`Couldn't tell the panel about Log out: ${String(err)}`);
 	});
@@ -206,12 +208,13 @@ async function reportLogOut(
 	const current = getStoredSettings();
 	if (!revoked && !cleared && !replaced && getKeyChanges() === clearedAt) {
 		// Into the current settings, so a Server URL edited meanwhile is kept.
-		await saveGlobalSettings({ ...old, serverUrl: current.serverUrl }).catch(() => {});
+		await saveGlobalSettings({ ...old, serverUrl: current.serverUrl }).catch(() => void persistSettings());
 		message = "Couldn't log out: the settings weren't saved and the bot couldn't be reached. Try again.";
 		await sendCurrentState(getStoredSettings(), { message, settingsChanged: true });
 		return;
 	}
-	if (!revoked) message = "Logged out here, but the bot couldn't be reached: the key may still be listed on the API Keys page.";
+	// The panel says the settings are unsaved for as long as they are.
+	if (!cleared) void persistSettings();
 	if (replaced) await sendCurrentState(getStoredSettings(), { message });
-	else if (message) await send({ event: "authState", status: "loggedOut", message });
+	else if (message || !revoked || !cleared) await send({ event: "authState", status: "loggedOut", message });
 }

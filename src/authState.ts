@@ -1,6 +1,7 @@
 import streamDeck from "@elgato/streamdeck";
 import { checkKey, type KeyCheck } from "./appLogin";
-import { connectionFor, getStoredSettings } from "./globalSettings";
+import { connectionFor, getStoredSettings, hasUnsavedSettings } from "./globalSettings";
+import { hasUnconfirmedRevocations } from "./revocations";
 import { normalizeServerUrl } from "./serverUrl";
 
 /** The login state shown in a settings panel. It never carries the key. */
@@ -18,6 +19,14 @@ export type AuthState = {
 	settingsChanged?: boolean;
 };
 
+// Shown with every state for as long as the bot hasn't confirmed a revocation.
+const UNREVOKED_NOTICE =
+	"A previous login key couldn't be revoked yet. The plugin keeps trying; you can also delete it on that server's API Keys page.";
+
+// Shown with every state while Stream Deck is rejecting the plugin's writes.
+const UNSAVED_NOTICE =
+	"Stream Deck hasn't saved the latest settings. The plugin keeps trying; check this panel after a restart.";
+
 /** The settings panel's form values that come with each request. */
 export interface PanelConnection {
 	serverUrl: string;
@@ -28,6 +37,12 @@ export interface PanelConnection {
 let pending: AbortController | null = null;
 // Bumped per state sent, so a slow key check can't overwrite a newer state.
 let latestState = 0;
+// The last state sent, without the standing notices, to send again when they change.
+let lastSent: AuthState | undefined;
+// Set from a panel closing until one next asks for something.
+let panelClosed = false;
+// The action whose panel asked last.
+let asker: string | undefined;
 
 /**
  * Starts a login attempt, abandoning any earlier one.
@@ -62,13 +77,62 @@ export function loginPending(): boolean {
 }
 
 /**
- * Sends the state to the open settings panel; does nothing visible if it has been closed.
+ * Sends the state to the open settings panel, with a notice while the settings are unsaved or a
+ * previous key is still unrevoked; does nothing visible if it has been closed.
  * @param state The state to show.
  * @returns Resolves once it has been handed to Stream Deck.
  */
 export async function send(state: AuthState): Promise<void> {
 	latestState++;
-	await streamDeck.ui.sendToPropertyInspector({ ...state });
+	// Nothing is kept for resending while no panel has asked for it.
+	if (!panelClosed) lastSent = state;
+	await deliver(state);
+}
+
+/**
+ * Drops the last state and any key check still out, once their panel has closed: another must not be
+ * sent them. They're kept when the panel now showing is the one that asked, the closed one being older.
+ */
+export function forgetState(): void {
+	const current = streamDeck.ui.action?.id;
+	if (current && current === asker) return;
+	latestState++;
+	lastSent = undefined;
+	panelClosed = true;
+}
+
+/**
+ * Notes that a panel is asking for something, so states are its to be resent again.
+ */
+export function panelAsked(): void {
+	asker = streamDeck.ui.action?.id;
+	panelClosed = false;
+}
+
+/**
+ * Sends the last state again, so an open panel's notices are current. It doesn't count as
+ * a newer state, so a key check still out isn't dropped.
+ * @returns Resolves once sent, or at once if nothing has been sent yet.
+ */
+export async function resendState(): Promise<void> {
+	if (!lastSent) return;
+	// The one-off flags have been acted on already.
+	const state = { ...lastSent };
+	delete state.justLoggedIn;
+	delete state.settingsChanged;
+	await deliver(state);
+}
+
+/**
+ * Hands a state to Stream Deck for the panel, adding the notices that apply.
+ * @param state The state to show.
+ * @returns Resolves once it has been handed over.
+ */
+async function deliver(state: AuthState): Promise<void> {
+	let shown = state;
+	if (hasUnsavedSettings()) shown = withExtra(shown, { message: UNSAVED_NOTICE });
+	if (hasUnconfirmedRevocations()) shown = withExtra(shown, { message: UNREVOKED_NOTICE });
+	await streamDeck.ui.sendToPropertyInspector({ ...shown });
 }
 
 /**
