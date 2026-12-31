@@ -11,6 +11,8 @@ export default defineConfig({
 			reporter: ["text", "lcov"],
 			include: ["src/**/*.ts"],
 			exclude: ["src/**/*.test.ts", "src/test-utils/**"],
+			// Every source file needs 80% line coverage; CI's `npm run test:coverage` fails under it.
+			thresholds: { perFile: true, lines: 80 },
 		},
 	},
 });

@@ -60,6 +60,7 @@ Qlty reports function complexity, too many returns, deep nesting, long parameter
 - Every new function or behaviour change **must** include or update a Vitest test in a co-located `*.test.ts` file next to the source file.
 - When modifying existing behaviour, update affected tests before committing. Never leave a passing-but-wrong test.
 - A fix for a bug or a review finding gets a test that fails without the fix.
+- **Coverage floor:** each source file needs at least 80% line coverage, and CI fails below it. Nothing asks for more on coverage alone: 80% is a minimum, so don't add low-value tests to chase 100%. Behaviour changes still need a test. The threshold is in `vitest.config.ts` and covers `src/`; `npm run test:coverage` checks it.
 - Mock `@elgato/streamdeck` with `src/test-utils/streamdeckMock.ts` rather than writing a new mock in each file. For an action class, `src/test-utils/actionMocks.ts` has a fake `ev.action` and event (see `src/actions/*.test.ts`).
 - `vitest.config.ts` lowers the `@action` decorators the same way `rolldown.config.ts` does. Change both together.
 - Run the tests for what you changed before committing (see "ALWAYS: Before committing" for when that means the full suite), and make sure CI's full run passes.
@@ -97,14 +98,14 @@ When one issue must be done before another, record it as a **GitHub dependency**
 
 ## PR Reviews (Qlty)
 
-Qlty's PR comments (code smells such as file/function complexity, too many returns, duplication, plus diff-coverage gaps) are this repo's standards, not optional suggestions. **Never dismiss or resolve a Qlty finding without fixing it**, and never reply that it "stays as is". This applies to inline review comments and to rows in the "new issues" or coverage summary alike. Where the fix goes depends on its scope:
+Qlty's PR comments (code smells such as file/function complexity, too many returns, duplication, plus coverage summaries) are this repo's standards, not optional suggestions. **Never dismiss or resolve a Qlty finding without fixing it**, and never reply that it "stays as is". This applies to inline review comments and to rows in the "new issues" or coverage summary alike. Where the fix goes depends on its scope:
 - **In the same PR** when the fix stays within what the PR changes: code it adds (a new file, function or test) or the code it rewrites.
 - **In a follow-up PR** when the fix means restructuring existing code beyond the PR's change, typically a file-complexity finding on a file that already existed. Leave the finding on the PR, say in the PR description which follow-up fixes it, and open that follow-up (based on this PR's branch if it needs its changes). If you're unsure which applies, ask the user.
 
 How to fix each kind:
 - **Complexity, returns or structure:** refactor (extract helpers or a module) until the metric is under the threshold, keeping behaviour unchanged and tests green.
 - **File complexity ("High total complexity"):** the summary row doesn't name the file and Qlty's issue page needs a login, so ask the user which file it is instead of guessing. A file the PR creates is fixed in the PR; an existing file is a follow-up, as above. Either way, read the whole file and choose the split that follows the code's own seams over moving out whatever lifts out most easily: parsing or validation into the module that already owns it, repeated branching folded into a shared helper, or routes split by domain. Say which option you chose and why, and leave headroom under the threshold so the next small change doesn't trip it again.
-- **Uncovered new lines:** add tests that cover them, in the same PR.
+- **Uncovered new lines:** nothing to do by themselves. The requirement is 80% line coverage in each file, enforced by CI (see Tests). Add tests in the same PR when that fails, or when a changed behaviour has none.
 
 After pushing a fix, check that Qlty's next analysis of that PR no longer lists the finding.
 
